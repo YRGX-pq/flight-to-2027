@@ -2,22 +2,36 @@
 <!--
   SPDX-License-Identifier: CC-BY-NC-SA-4.0
   Project: 2027 跨年烟火大会 (flight-to-2027)
-  Author: 吮指原味小p (cccwinp) — https://v.douyin.com/0xs1NcfouF0/
-  Repo: https://github.com/cccwinp/flight-to-2027
-  Non-commercial use only. Keep author attribution & LICENSE notice intact.
+  Original work: 吮指原味小p (cccwinp) — https://v.douyin.com/0xs1NcfouF0/
+  Original repo: https://github.com/cccwinp/flight-to-2027
+  Fork updates: YRGX-pq (blessing card, recording mode, accessibility & robustness fixes,
+  WebP panorama, deferred media, share image). Original attribution is kept intact.
 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#010104" />
-  <meta name="description" content="2027 跨年烟火大会 · FPV 模拟穿越互动网页，支持音乐卡点、本地换照片与手势控制。by 吮指原味小p" />
-  <meta property="og:type" content="website" />
-  <meta property="og:title" content="2027 跨年烟火大会" />
-  <meta property="og:description" content="FPV 模拟穿越跨年烟火 · 14 拍卡点照片快闪、离线手势控制、满屏金色四尺玉 · 原创：吮指原味小p" />
-  <meta name="author" content="吮指原味小p (cccwinp)" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050712'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23fff4cc'/%3E%3Cpath d='M16 4v7M16 21v7M4 16h7M21 16h7M7.5 7.5l5 5M19.5 19.5l5 5M24.5 7.5l-5 5M12.5 19.5l-5 5' stroke='%23ffd27d' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
   <title>2027 跨年烟火大会</title>
+  <meta name="description" content="2027 跨年烟火大会 · FPV 模拟穿越互动网页 · 125.85 BPM 音乐卡点 · 14 拍照片快闪 · 本地手势识别 · 可写祝福语 · 录屏模式。基于 吮指原味小p 原作的非商用 Fork。" />
+  <meta name="author" content="原作：吮指原味小p (cccwinp)；Fork 更新：YRGX-pq" />
+  <link rel="canonical" href="https://yrgx-pq.github.io/flight-to-2027/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="2027 跨年烟火大会" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:url" content="https://yrgx-pq.github.io/flight-to-2027/" />
+  <meta property="og:title" content="2027 跨年烟火大会" />
+  <meta property="og:description" content="FPV 模拟穿越跨年烟火 · 125.85 BPM 音乐卡点 · 14 拍照片快闪 · 本地手势识别 · 可写祝福语 · 录屏模式 · 原作：吮指原味小p" />
+  <meta property="og:image" content="https://yrgx-pq.github.io/flight-to-2027/docs/og-cover.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="2027 跨年烟火大会 · 满屏金色四尺玉终场" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="2027 跨年烟火大会" />
+  <meta name="twitter:description" content="FPV 模拟穿越跨年烟火 · 125.85 BPM 音乐卡点 · 14 拍照片快闪 · 本地手势识别 · 可写祝福语 · 录屏模式" />
+  <meta name="twitter:image" content="https://yrgx-pq.github.io/flight-to-2027/docs/og-cover.jpg" />
+  <link rel="apple-touch-icon" href="./docs/apple-touch-icon.png" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050712'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23fff4cc'/%3E%3Cpath d='M16 4v7M16 21v7M4 16h7M21 16h7M7.5 7.5l5 5M19.5 19.5l5 5M24.5 7.5l-5 5M12.5 19.5l-5 5' stroke='%23ffd27d' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./css/style.css" />
   <script type="importmap">
     {
@@ -29,6 +43,23 @@
   </script>
 </head>
 <body>
+  <!-- Boot / fatal-error overlay: hidden as soon as the first WebGL frame is rendered. -->
+  <div id="boot-overlay" role="status" aria-live="polite">
+    <div class="boot-inner">
+      <div class="boot-spinner" aria-hidden="true"></div>
+      <p id="boot-text">正在点亮夜空…</p>
+      <p id="boot-detail" class="boot-detail">首次打开需要加载场景与照片，请稍候（建议 Chrome / Edge / Safari）。</p>
+      <button id="boot-reload" class="pill-btn boot-reload" type="button" hidden>刷新页面</button>
+    </div>
+  </div>
+  <noscript>
+    <div class="noscript-msg">
+      <h1>2027 跨年烟火大会</h1>
+      <p>本页需要启用 JavaScript 才能播放烟火、音乐与照片快闪。</p>
+      <p>请在浏览器设置中允许 JavaScript 后刷新页面。</p>
+    </div>
+  </noscript>
+
   <!-- Beat-Synced A+B Cinema Montage: B same-photo dark ambient wash + A crisp 3D-tilting film card + unblurred screen-blended 3D fireworks! -->
   <div id="montage-backdrop" aria-hidden="true">
     <div id="montage-bg-stack"></div>
@@ -37,6 +68,7 @@
   <div id="photo-montage" aria-hidden="true">
     <div class="montage-frame" id="montage-frame">
       <div class="montage-window">
+        <div id="montage-fill" aria-hidden="true"></div>
         <div id="montage-stack"></div>
         <div class="montage-grade"></div>
       </div>
@@ -54,6 +86,11 @@
   <div id="hud">
     <button id="music-prompt" type="button" class="music-prompt">点击开启音乐</button>
 
+    <div id="side-tools" class="side-tools" aria-label="祝福与录屏">
+      <button id="btn-blessing" class="pill-btn" type="button" title="写下新年祝福 (B)">祝福</button>
+      <button id="btn-record" class="pill-btn" type="button" title="录屏模式：从片头开始并隐藏界面 (R)">录屏</button>
+    </div>
+
     <div id="gesture-guide" aria-hidden="true">
       <span>食指 转向</span>
       <span>捏合 连射</span>
@@ -65,18 +102,19 @@
       <div class="sub-en" id="sub-en">New Year's fireworks</div>
     </div>
 
-    <div id="status-toast"></div>
+    <div id="status-toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
     <nav class="mini-dock" aria-label="互动控制">
-      <button id="btn-mode" class="pill-btn" type="button" title="切换巡航 / 自由飞 (V)">巡航</button>
+      <button id="btn-mode" class="pill-btn" type="button" title="切换巡航 / 自由飞 (V)" aria-pressed="false">巡航</button>
       <button id="btn-salvo" class="pill-btn" type="button" title="齐射烟花 (F)">齐射</button>
       <button id="btn-2027" class="pill-btn" type="button" title="绽放 2027 (2)">2027</button>
-      <button id="btn-photos" class="pill-btn" type="button" title="替换本地照片">换照片</button>
+      <button id="btn-photos" class="pill-btn" type="button" title="替换本地照片（最多 14 张，仅本地处理）">换照片</button>
       <input id="inp-photos" type="file" accept="image/*" multiple hidden />
-      <button id="btn-gesture" class="pill-btn" type="button" title="摄像头手势控制 (G)">手势</button>
-      <button id="btn-mute" class="pill-btn" type="button" title="开启或静音音乐 (M)">静音</button>
+      <button id="btn-gesture" class="pill-btn" type="button" title="摄像头手势控制 (G)" aria-pressed="false" aria-describedby="gesture-help">手势</button>
+      <button id="btn-mute" class="pill-btn" type="button" title="开启或静音音乐 (M)" aria-pressed="false">开启音乐</button>
       <button id="btn-pure" class="pill-btn" type="button" title="隐藏界面 (H)">隐藏</button>
     </nav>
+    <span id="gesture-help" class="sr-only">手势控制：食指伸出指向哪里镜头就看哪里；拇指与食指捏合发射连射烟花；握拳蓄力后松开触发跨海齐射。</span>
   </div>
 
   <div id="gesture-pip">
@@ -84,14 +122,61 @@
       <video id="gesture-video" playsinline muted></video>
       <canvas id="gesture-canvas" width="160" height="110"></canvas>
     </div>
-    <div id="gesture-badge">等待识别手掌</div>
+    <div id="gesture-badge" role="status" aria-live="polite">等待识别手掌</div>
   </div>
 
   <div id="pure-controls">
-    <button id="btn-pip-pure" class="pill-btn" type="button" title="沉浸模式下开关手势小框 (P)">手势框 (P)</button>
+    <button id="btn-pip-pure" class="pill-btn" type="button" title="沉浸模式下开关手势小框 (P)" aria-pressed="false">手势框 (P)</button>
     <button id="hud-restore" class="pill-btn" type="button">显示控制 (H)</button>
   </div>
 
+  <div id="blessing-display" aria-live="polite"></div>
+
+  <div id="author-credit" class="author-credit">
+    <a href="https://v.douyin.com/0xs1NcfouF0/" target="_blank" rel="noopener noreferrer" title="原作者抖音主页">by 吮指原味小p</a>
+    <span class="credit-sep">·</span>
+    <span>Fork 更新 YRGX-pq</span>
+    <span class="credit-sep">·</span>
+    <a href="./LICENSE" title="CC BY-NC-SA 4.0 许可与署名说明">CC BY-NC-SA 4.0</a>
+  </div>
+
+  <!-- Blessing editor (localStorage; never uploaded) -->
+  <div id="blessing-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="blessing-title" hidden>
+    <div class="modal-card">
+      <h2 id="blessing-title">写下你的新年祝福</h2>
+      <p class="modal-hint">会以一块暖金卡片出现在 2027 终场时（约 25.7 秒起）。只保存在当前浏览器，不会上传；留空则终场不显示。</p>
+      <textarea id="blessing-input" maxlength="80" rows="3" placeholder="例如：2027，愿我们所愿皆所得。"></textarea>
+      <div class="modal-meta">
+        <span id="blessing-count">0 / 80</span>
+        <button id="blessing-reset" type="button" class="text-btn">恢复默认</button>
+      </div>
+      <div class="modal-actions">
+        <button id="blessing-cancel" type="button" class="pill-btn">取消</button>
+        <button id="blessing-save" type="button" class="pill-btn primary">保存并显示</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recording mode countdown (visible in pure mode) -->
+  <div id="record-overlay" role="dialog" aria-modal="true" aria-labelledby="record-title" hidden>
+    <div class="record-card">
+      <p class="record-eyebrow">RECORDING MODE</p>
+      <h2 id="record-title">录屏模式</h2>
+      <div id="record-count" class="record-count" aria-live="polite">3</div>
+      <p id="record-hint" class="record-hint">请现在开始系统录屏，倒计时结束后自动从片头播放（按 H 可退出纯净模式）</p>
+      <button id="record-cancel" type="button" class="pill-btn">取消 (Esc)</button>
+    </div>
+  </div>
+
+  <script>
+    // If the ES modules never boot (old browser / import map unsupported / offline), replace the
+    // spinner text after 12s with a useful hint instead of leaving "正在点亮夜空…" forever.
+    window.__FPV_BOOT_TIMER__ = setTimeout(function () {
+      if (window.__FPV_READY__) return;
+      var el = document.getElementById('boot-text');
+      if (el) el.textContent = '加载较慢或浏览器不受支持：请使用最新版 Chrome / Edge / Safari 打开。';
+    }, 12000);
+  </script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

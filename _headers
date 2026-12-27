@@ -1,4 +1,5 @@
-# Cloudflare Pages headers: fast caching, WASM MIME, HTTPS camera permission, and iframe theft protection
+# Cloudflare Pages / Netlify headers (GitHub Pages ignores this file — see README).
+# fast caching, WASM MIME, HTTPS camera permission, and iframe protection
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN
@@ -17,8 +18,14 @@
 /css/*
   Cache-Control: public, max-age=0, must-revalidate
 
+# Photos / music have no hashed filenames, so keep them short-cached (changing a photo should be
+# visible after a normal refresh instead of waiting a day). If you add content hashes to filenames,
+# you can switch these to long immutable caching.
+/assets/photos/*
+  Cache-Control: public, max-age=0, must-revalidate
+
 /assets/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=3600
 
 /vendor/*
   Cache-Control: public, max-age=31536000, immutable

@@ -9,13 +9,22 @@
 // beneath the song so explosions feel tactile, immersive & epic without ever muddying the music!
 
 export class MusicBeatEngine {
-  constructor(src = './assets/bgm.mp3') {
+  constructor(src = './assets/bgm.mp3', onError = null) {
     this.src = src;
     this.audioEl = new Audio(src);
     this.audioEl.loop = true;
-    this.audioEl.preload = 'auto';
+    // Metadata only at boot: don't spend 0.6MB on the soundtrack before the user starts the music.
+    // play() upgrades to 'auto' and fetches the file on the first click.
+    this.audioEl.preload = 'metadata';
     this.audioEl.crossOrigin = 'anonymous';
     this.audioEl.volume = 0.88;
+    this.onError = onError;
+    this.loadError = false;
+    this.audioEl.addEventListener('error', () => {
+      this.loadError = true;
+      this.isPlaying = false;
+      if (typeof this.onError === 'function') this.onError(this.audioEl.error);
+    });
 
     this.ctx = null;
     this.analyser = null;
@@ -68,13 +77,17 @@ export class MusicBeatEngine {
   }
 
   async play() {
-    this._ensureContext();
     try {
+      if (this.audioEl.preload === 'metadata') this.audioEl.preload = 'auto';
+      this._ensureContext();
       await this.audioEl.play();
       this.isPlaying = true;
+      this.loadError = false;
       return true;
-    } catch {
+    } catch (err) {
       this.isPlaying = false;
+      if (this.audioEl.error) this.loadError = true;
+      if (typeof this.onError === 'function') this.onError(err);
       return false;
     }
   }

@@ -160,6 +160,8 @@ export class FPVDroneDirector {
     this.mode = 'auto';
     this.loopTime = 0;
     this.prevLoopTime = 0;
+    this.prevAudioRaw = null;
+    this.reduceMotion = false;
     this.inVocalSlowMo = false;
 
     this.curPos = this.spline.getPointAt(0);
@@ -681,6 +683,7 @@ export class FPVDroneDirector {
   jumpTo(tSec) {
     this.loopTime = ((tSec % LOOP_DURATION) + LOOP_DURATION) % LOOP_DURATION;
     this.prevLoopTime = this.loopTime;
+    this.prevAudioRaw = null;
     this.firedInCycle.clear();
     this.manual2027Timer = 0;
 
@@ -701,11 +704,23 @@ export class FPVDroneDirector {
     this.prevLoopTime = this.loopTime;
 
     if (syncedAudioTime !== null && Number.isFinite(syncedAudioTime)) {
-      const nextT = syncedAudioTime % LOOP_DURATION;
-      if (this.prevLoopTime > LOOP_DURATION - 1.5 && nextT < 1.5) {
+      const raw = syncedAudioTime;
+      const prevRaw = this.prevAudioRaw;
+      // Audio clock going backwards = natural loop restart / seek / tab switch back.
+      // Audio clock jumping ahead >0.75s = background throttling, long frame, or free->auto switch.
+      const wrapped = prevRaw !== null && raw + 0.5 < prevRaw;
+      const jumped = prevRaw !== null && raw - prevRaw > 0.75;
+      this.prevAudioRaw = raw;
+      if (wrapped || jumped) {
+        // Silently resync: skip already-passed cues instead of firing 20+ rockets in a single frame.
         this.firedInCycle.clear();
+        this.cues.forEach((c, idx) => {
+          if (c.launchT < raw - 0.25) this.firedInCycle.add(idx);
+        });
       }
-      this.loopTime = nextT;
+      // Do NOT modulo early: if a browser reports audio slightly longer than the loop,
+      // hold at the end until the audio actually restarts, so the picture never rewinds.
+      this.loopTime = Math.min(raw, LOOP_DURATION);
     } else if (!snap) {
       this.loopTime += dt * speedMul;
       if (this.loopTime >= LOOP_DURATION) {
@@ -731,7 +746,7 @@ export class FPVDroneDirector {
     // Calms cleanly during Vocal Slow-Mo and late 2027 afterglow so emotion breathes while flight feels visceral!
     const isCalmFlight = this.inVocalSlowMo || this.loopTime >= 28.4;
     const windTremor = isCalmFlight ? 0.04 : this.loopTime >= 24.25 ? 0.08 : 0.22;
-    const totalShake = this.shake * 1.15 + windTremor;
+    const totalShake = this.reduceMotion ? 0 : this.shake * 1.15 + windTremor;
     const sx = (Math.sin(elapsed * 43.0) + Math.cos(elapsed * 67.0) * 0.55 + Math.sin(elapsed * 19.0) * 0.35) * totalShake;
     const sy = (Math.cos(elapsed * 49.0) + Math.sin(elapsed * 73.0) * 0.55 + Math.cos(elapsed * 23.0) * 0.35) * totalShake;
     const shakeRoll = Math.sin(elapsed * 31.0) * this.shake * 0.022;
@@ -830,7 +845,9 @@ export class FPVDroneDirector {
 
     for (let i = 0; i < this.cues.length; i++) {
       const c = this.cues[i];
-      if (!this.firedInCycle.has(i) && this.loopTime >= c.launchT && (this.loopTime - c.launchT < 0.40 || this.prevLoopTime <= c.launchT)) {
+      // Only fire cues crossed by a normal (short) frame; big jumps are handled by the
+      // silent resync above, so missed cues are never blasted all at once.
+      if (!this.firedInCycle.has(i) && this.loopTime >= c.launchT && this.loopTime - c.launchT < 0.40) {
         this.firedInCycle.add(i);
         this._launchCue(c);
       }

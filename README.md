@@ -4,10 +4,17 @@
 
 **FPV 模拟穿越 + 音乐卡点 + 离线手势识别 · 30 秒互动跨年烟火网页**
 
+> 本仓库是 [cccwinp/flight-to-2027](https://github.com/cccwinp/flight-to-2027) 的非商用 **Fork**（原作者：**吮指原味小p**）。  
+> 在原版基础上，本 Fork 新增了**祝福语卡片**、**录屏模式**，并修复了一批可访问性/健壮性问题；原作者署名与 CC BY-NC-SA 4.0 协议保持完整。  
+> 改动明细与验证结果见 [`CHANGES.md`](./CHANGES.md)。
+
 <br/>
 
-<a href="https://cccwinp.github.io/flight-to-2027/">
+<a href="https://yrgx-pq.github.io/flight-to-2027/">
   <img alt="Live Demo" src="https://img.shields.io/badge/在线体验-点击直达-d9b36c?style=flat-square&labelColor=11131a" />
+</a>
+<a href="https://github.com/cccwinp/flight-to-2027">
+  <img alt="Upstream" src="https://img.shields.io/badge/上游-cccwinp%2Fflight--to--2027-8b95a5?style=flat-square&labelColor=11131a" />
 </a>
 <a href="./LICENSE">
   <img alt="License" src="https://img.shields.io/badge/协议-CC%20BY--NC--SA%204.0-8b95a5?style=flat-square&labelColor=11131a" />
@@ -17,18 +24,18 @@
 <a href="https://v.douyin.com/0xs1NcfouF0/">
   <img alt="Douyin" src="https://img.shields.io/badge/抖音-吮指原味小p-d9b36c?style=flat-square&labelColor=11131a" />
 </a>
-<a href="https://github.com/cccwinp/flight-to-2027">
-  <img alt="Views" src="https://hits.sh/github.com/cccwinp/flight-to-2027.svg?style=flat-square&label=views&color=d9b36c&labelColor=11131a" />
+<a href="https://github.com/YRGX-pq/flight-to-2027">
+  <img alt="Views" src="https://hits.sh/github.com/YRGX-pq/flight-to-2027.svg?style=flat-square&label=views&color=d9b36c&labelColor=11131a" />
 </a>
 
 <br/>
 <br/>
 
-<a href="https://cccwinp.github.io/flight-to-2027/">
+<a href="https://yrgx-pq.github.io/flight-to-2027/">
   <img src="./docs/03-finale-2027.png" width="100%" alt="2027 跨年烟火大会 · 满屏金色四尺玉终场" />
 </a>
 
-<sub>如果玩得开心或准备用来发跨年视频，欢迎点个右上角 <b>Star</b> 鼓励一下作者。</sub>
+<sub>如果喜欢原作，欢迎给 <a href="https://github.com/cccwinp/flight-to-2027">上游仓库</a> 点个 <b>Star</b>；也欢迎给本 Fork 点 Star 关注后续更新。</sub>
 
 </div>
 
@@ -43,6 +50,16 @@
 - **`24.3s — 30.0s` 2027 压轴**：四束光柱从水面升空汇成粗黑体 **`2027`**，衔接满屏金色四尺玉与缓缓落下的余烬收尾。
 
 无需安装、无需注册，电脑和手机点开链接就能看。
+
+### 本 Fork 新增/修复
+
+- **祝福语卡片**：左上角「祝福」或按 `B`，最多 80 字，保存在当前浏览器（`localStorage`，不上传）；终场约 `25.7s–29.9s` 以暖金卡片显示在 `2027` 下方，留空则不显示，可「恢复默认」。
+- **录屏模式**：左上角「录屏」或按 `R`，请求全屏 → 3 秒倒计时 → 自动从片头播放并进入纯净模式（隐藏 HUD/底栏/署名，祝福语保留）。倒计时中 `Esc`/`R`/「取消」退出；录制中按 `H` 或 `Esc` 退出纯净模式。页面不内置视频编码，请配合系统录屏/OBS 使用。
+- **照片与 14 个切点 1:1**：新增 `placeholder_13/14.svg`，默认即 14 张占位图；「换照片」最多 14 张（超出忽略并提示）；HEIC/损坏文件会提示无法解码并跳过；可重复选择同一批文件；图片加载失败回退占位图。
+- **移动端照片**：卡片改为 4:3；`photo_02` 等宽图/竖图用 `contain` 保护横幅与人像，空带由同图模糊填充；底栏在“开启音乐”长文案下不换行、不与署名重叠。
+- **健壮性**：WebGL2 失败兜底与启动/失败遮罩（可刷新）；音频加载失败提示与重试；音频循环回退/大跳静默重同步（后台返回不再一帧补发 20+ 个烟花）；首次点击 `2027/齐射` 不再被音乐启动重置；纯模式隐藏按钮不可点击/不可聚焦；照片段暂停手势推理；手势 Worker 请求 id/失败回退/外部停止同步；键盘长按、组合键、失焦与指针取消清理；`prefers-reduced-motion` 下关闭全屏闪、切镜缩放/倾斜与震动。
+- **首屏与分享**：全景改为 2048px WebP（约 42KB，原 1.55MB JPEG）；照片与音乐改为首帧渲染后再加载；新增 1200×630 `docs/og-cover.jpg` 分享图、`docs/apple-touch-icon.png`；补 `og:image/og:url/canonical/twitter:card`。
+- **署名恢复**：页面左下角保留 `by 吮指原味小p`，并标注 Fork 更新者与 CC BY-NC-SA 4.0 链接（CC BY 要求署名与注明修改）。
 
 ---
 
@@ -67,7 +84,7 @@
 <img src="./docs/01-flight.png" width="100%" alt="多角度飞行与海面镜面反射" />
 
 ### 2. 14 拍卡点照片快闪
-前 4 拍每两拍一张、后 10 拍加速为一拍一张。仓库默认使用极简 `01 — 12` 数字占位图（不含任何私人照片），点击右下角「换照片」即可批量替换为自己的 2026 回忆。
+前 4 拍每两拍一张、后 10 拍加速为一拍一张，共 14 张。仓库默认使用极简 `01 — 14` 数字占位图（不含任何私人照片），点击右下角「换照片」即可批量替换为自己的 2026 回忆。
 
 <img src="./docs/02-montage.png" width="100%" alt="14 拍卡点照片快闪与数字占位图" />
 
@@ -106,19 +123,26 @@
 | `M` | 开启 / 静音音乐 |
 | `H` | 隐藏控制界面与左下角署名（纯净录屏模式） |
 | `P` | 沉浸模式下单独开 / 关右下角手势小框（开启手势时可用） |
+| `B` | 打开 / 关闭祝福语编辑框 |
+| `R` | 进入录屏模式（倒计时中再按取消） |
+| `Space` | 按住慢动作 |
+| `Shift` | 自由飞模式下加速 |
+| `Esc` | 关闭弹窗 / 取消录屏倒计时 / 退出纯净模式 |
 
 ---
 
 ## 换成你自己的照片和音乐
 
 ### 方式一：直接在网页里换（最简单，推荐）
-1. 打开 [在线体验链接](https://cccwinp.github.io/flight-to-2027/)。
-2. 点击右下角 **「换照片」**，一次多选你的本地照片（支持最多 `24` 张；`14` 张刚好一拍一张不重复）。
-3. 页面会自动压缩大图并识别人脸构图，把人物稳稳放在中心实心区域。所有照片**只在你的浏览器本地读取，不会上传到网络**。
+1. 打开 [在线体验链接](https://yrgx-pq.github.io/flight-to-2027/)。
+2. 点击右下角 **「换照片」**，一次多选你的本地照片（最多 `14` 张；`14` 张刚好一轮不重复，不足 14 张会循环复用）。
+3. 页面会自动压缩大图并识别人脸构图，把人物稳稳放在中心实心区域；HEIC/损坏文件会提示无法解码并跳过。所有照片**只在你的浏览器本地读取，不会上传到网络**。
+4. 点击左上角 **「祝福」** 或按 `B` 写祝福语；点击 **「录屏」** 或按 `R` 进入录屏模式。
 
 ### 方式二：自己部署源码时替换默认素材
-- **照片**：替换 `assets/photos/` 里的图片，并在 `js/photoMontage.js` 的 `DEFAULT_PHOTO_URLS` 中填入对应路径。
-- **音乐**：替换 `assets/bgm.mp3`（建议保留 `125.85 BPM` 节奏或同步调整 `js/photoMontage.js` 的切点表和 `js/fpvFlight.js` 的 `BEAT_CUES`）。
+- **照片**：替换 `assets/photos/` 里的图片，并在 `js/config.js` 的 `DEFAULT_PHOTO_URLS` 中填入对应路径；`CONFIG.maxPhotos` 控制上限（默认 14，与 14 个切点对齐）。
+- **音乐**：替换 `assets/bgm.mp3`（建议保留 `125.85 BPM` 节奏或同步调整 `js/photoMontage.js` 的切点表和 `js/fpvFlight.js` 的 `BEAT_CUES`；循环长度在 `fpvFlight.js` 的 `LOOP_DURATION`）。
+- **祝福语/录屏**：`CONFIG.blessing.defaultText / showFrom / showUntil / maxLength`、`CONFIG.recording.countdown` 均在 `js/config.js`。
 
 ---
 
@@ -168,6 +192,7 @@ python -m http.server 8777
 
 ### 关于流畅度与显卡
 - 项目默认保留完整电影画质（`maxDpr: 1.5`、`UnrealBloomPass` 浮点光晕、照片段实时背景虚化），并在检测到持续掉帧时自动分 3 档降负保流畅。
+- 首屏关键资源 = Three.js/JS + HTML/CSS + 42KB WebP 全景；默认 14 张占位图很小（约 5KB），音乐（0.63MB）在首帧渲染后才开始加载；换成自己的照片后（通常约 1–2MB）也会延后加载（照片段 15.7s 开始）；手势模型（约 16MB）仅在点「手势」时按需加载。
 - 网页无权强制系统切换显卡；如果你使用的是**双显卡 Windows 笔记本**并感觉 Chrome 偏卡，可前往 **Windows 设置 → 系统 → 屏幕 → 图形**，将浏览器设为 **「高性能显卡」** 后彻底重启浏览器（退出全部后台进程）。
 
 ---
@@ -175,6 +200,8 @@ python -m http.server 8777
 ## 开源说明与协议
 
 本项目采用 **[CC BY-NC-SA 4.0（署名 - 非商业性使用 - 相同方式共享 4.0 国际许可协议）](./LICENSE)** 开源。
+
+本 Fork 的改动同样以 CC BY-NC-SA 4.0 共享；原作者 **吮指原味小p（cccwinp）** 的署名、原项目链接与许可说明均保留。页面左下角已恢复并标注 `by 吮指原味小p`；如你基于本仓库再分发，请保留该署名并在文案/简介中标注原作者抖音 **吮指原味小p**（<https://v.douyin.com/0xs1NcfouF0/>）。
 
 简单说清楚你可以做什么、不能做什么：
 
@@ -200,10 +227,12 @@ python -m http.server 8777
 ```text
 ├── index.html          # 入口页面、社交分享卡片（OG meta）与署名
 ├── _headers            # Cloudflare Pages 缓存、WASM MIME 与防 iframe 盗嵌配置
-├── LICENSE             # CC BY-NC-SA 4.0 协议全文与中文说明
+├── .nojekyll           # 关闭 GitHub Pages 的 Jekyll 处理
+├── LICENSE             # CC BY-NC-SA 4.0 协议摘要与中文说明（全文链接见文件内）
 ├── serve.ps1           # Windows 本地零依赖静态服务脚本
 ├── css/style.css       # 极简界面、暗调胶片卡片、全局暗角与暖金过渡桥接
-├── js/                 # 12 个原生 ES Module 运行模块
+├── js/                 # 13 个原生 ES Module 运行模块
+│   ├── config.js       # 照片上限、祝福语、录屏倒计时等集中配置
 │   ├── main.js         # 渲染管线、Bloom、音频同步、自动 3 档帧率调控
 │   ├── fpvFlight.js    # 30 秒多角度运镜轨迹与烟花卡点表
 │   ├── pyroEngine.js   # 烟花拖尾、火花、体积烟雾、2027 与金色四尺玉
@@ -213,11 +242,11 @@ python -m http.server 8777
 │   ├── gestures.js     # 手势状态机与骨架叠加层
 │   └── hand-*.js / palm-motion.js  # 本地 Web Worker 手势推理与延迟预测
 ├── assets/
-│   ├── photos/         # 01 — 12 极简矢量数字占位图
-│   ├── flow_skyline_pano.jpg
+│   ├── photos/         # 01 — 14 极简矢量数字占位图
+│   ├── flow_skyline_pano.webp # 2048px WebP 全景（约 42KB）
 │   └── bgm.mp3
 ├── vendor/             # 本地 Three.js 与离线 MediaPipe wasm / 手势模型
-└── docs/               # README 高清展示截图
+└── docs/               # README 展示截图 + og-cover.jpg + apple-touch-icon.png
 ```
 
 ## 技术栈

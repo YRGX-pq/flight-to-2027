@@ -8,20 +8,10 @@
 // Locked directly to the exact 125.85 BPM (`0.4766s`/beat) waveform grid & original reference video cuts!
 // Pre-mounts & pre-decodes all <img> layers in DOM so switching photos has 0.0ms decode latency!
 
-const DEFAULT_PHOTO_URLS = [
-  './assets/photos/placeholder_01.svg',
-  './assets/photos/placeholder_02.svg',
-  './assets/photos/placeholder_03.svg',
-  './assets/photos/placeholder_04.svg',
-  './assets/photos/placeholder_05.svg',
-  './assets/photos/placeholder_06.svg',
-  './assets/photos/placeholder_07.svg',
-  './assets/photos/placeholder_08.svg',
-  './assets/photos/placeholder_09.svg',
-  './assets/photos/placeholder_10.svg',
-  './assets/photos/placeholder_11.svg',
-  './assets/photos/placeholder_12.svg',
-];
+import { CONFIG, DEFAULT_PHOTO_URLS } from './config.js';
+
+const MAX_PHOTOS = Math.min(CONFIG.maxPhotos, 14);
+const FALLBACK_PHOTO = CONFIG.fallbackPhoto;
 
 // Exact 125.85 BPM beat grid (`t(N) = 0.460 + N * 0.4766s`, verified against bgm.mp3 PCM & REF_CUTs!):
 // - Phase 1 (Beats 32..38, 2-beat groove = 0.953s): 15.71 (REF 15.77), 16.66, 17.62, 18.57 (REF 18.60)
@@ -219,13 +209,22 @@ function computeFramePosition(pt, frameAspect) {
 
 // Lightweight client-side photo compressor for user uploads (max 1280px long-edge, JPEG 0.85)
 // Prevents 12MP–48MP phone originals from spiking RAM or lagging rapid beat-cut transitions!
+// Returns { url, ok } so the caller can tell the user which files could not be decoded
+// (e.g. HEIC on browsers without HEIC support) instead of silently showing a broken card.
 async function compressUploadedPhoto(file, maxSide = 1280, quality = 0.85) {
+  let bmp = null;
   try {
-    const bmp = await createImageBitmap(file);
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
+      return { url: null, ok: false, reason: 'not-image' };
+    }
+    if (file.size > 40 * 1024 * 1024) {
+      return { url: null, ok: false, reason: 'too-large' };
+    }
+    bmp = await createImageBitmap(file);
     const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
     if (scale >= 0.99 && file.size <= 350 * 1024) {
       bmp.close();
-      return URL.createObjectURL(file);
+      return { url: URL.createObjectURL(file), ok: true };
     }
     const w = Math.max(1, Math.round(bmp.width * scale));
     const h = Math.max(1, Math.round(bmp.height * scale));
@@ -235,11 +234,33 @@ async function compressUploadedPhoto(file, maxSide = 1280, quality = 0.85) {
     const ctx = cvs.getContext('2d');
     ctx.drawImage(bmp, 0, 0, w, h);
     bmp.close();
+    bmp = null;
     const blob = await new Promise((resolve) => cvs.toBlob(resolve, 'image/jpeg', quality));
-    return blob ? URL.createObjectURL(blob) : URL.createObjectURL(file);
-  } catch {
-    return URL.createObjectURL(file);
+    if (!blob) return { url: null, ok: false, reason: 'encode-failed' };
+    return { url: URL.createObjectURL(blob), ok: true };
+  } catch (err) {
+    if (bmp) {
+      try {
+        bmp.close();
+      } catch (_) {}
+    }
+    console.warn('[PhotoMontage] photo could not be decoded:', file && file.name, err);
+    return { url: null, ok: false, reason: 'decode-failed' };
   }
+}
+
+// Bounded concurrency so selecting 14 large phone originals doesn't spike RAM / freeze the main thread.
+async function mapLimit(items, limit, mapper) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const idx = next++;
+      results[idx] = await mapper(items[idx], idx);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 export class CinemaPhotoMontage {
@@ -249,6 +270,7 @@ export class CinemaPhotoMontage {
     this.layer = document.getElementById('photo-montage');
     this.frameEl = document.getElementById('montage-frame');
     this.stackEl = document.getElementById('montage-stack');
+    this.fillEl = document.getElementById('montage-fill');
     this.leakEl = document.getElementById('montage-leak');
     this.bridgeEl = document.getElementById('montage-bridge');
     this.emberCanvas = document.getElementById('montage-embers');
@@ -263,6 +285,7 @@ export class CinemaPhotoMontage {
     this._outroAlpha = 1;
     this._warp = 0;
     this._bridgeFired = false;
+    this.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     this.urls = [...DEFAULT_PHOTO_URLS];
     this.imgNodes = [];
@@ -273,7 +296,11 @@ export class CinemaPhotoMontage {
     this.active = false;
     this._dominantOrient = 'landscape';
     this._buildGen = 0;
-    this._buildImageStack();
+    this._loadTimer = 0;
+    this._deferredLoad = null;
+    // Defer the 14 photos + 14 background copies until after the first WebGL frame; the montage
+    // only starts at ~15.71s, so they still have plenty of time to decode.
+    this._buildImageStack(true);
     this._initEmbers();
     window.addEventListener('resize', () => {
       this._reapplyAllPositions();
@@ -563,7 +590,9 @@ export class CinemaPhotoMontage {
 
   _getFrameAspect() {
     const isMobile = window.innerWidth <= 760;
-    if (isMobile) return 2 / 3;
+    // The photo set is 11 landscape / 3 portrait, so a 4:3 card fits the majority on phones too.
+    // Portrait/ultra-wide photos use `contain` with a blurred same-photo fill behind them.
+    if (isMobile) return 4 / 3;
     return this._dominantOrient === 'portrait' ? 3 / 4 : 4 / 3;
   }
 
@@ -588,8 +617,9 @@ export class CinemaPhotoMontage {
     if (!pt) return;
     const frameAspect = this._getFrameAspect();
     const mismatch = Math.max(pt.aspect / frameAspect, frameAspect / pt.aspect);
-    if (mismatch > 1.38) {
-      // Extreme aspect ratio (e.g. ultra-tall 9:20 phone screenshot): preserve 100% of content without heavy crop!
+    if (mismatch > 1.30) {
+      // Preserve 100% of wide/portrait photos (group photos with banners, phone portraits) instead of
+      // cropping edges; `#montage-fill` puts a blurred copy behind the empty bands so it still looks full.
       im.style.objectFit = 'contain';
       im.style.objectPosition = '50% 50%';
       im.style.transformOrigin = '50% 50%';
@@ -607,12 +637,18 @@ export class CinemaPhotoMontage {
     }
   }
 
-  _buildImageStack() {
+  _buildImageStack(defer = false) {
     const gen = ++this._buildGen;
     this.stackEl.innerHTML = '';
     if (this.bgStackEl) this.bgStackEl.innerHTML = '';
     this.focalInfo = [];
     this.bgNodes = [];
+    const pending = [];
+    const applyFallback = (img) => {
+      if (img.dataset.fallback === '1') return;
+      img.dataset.fallback = '1';
+      img.src = FALLBACK_PHOTO;
+    };
     this.imgNodes = this.urls.map((url, i) => {
       const im = document.createElement('img');
       im.className = 'montage-img';
@@ -629,35 +665,80 @@ export class CinemaPhotoMontage {
       };
 
       im.addEventListener('load', runFocus, { once: true });
-      im.src = url;
-      if (im.complete && im.naturalWidth > 0) runFocus();
-      if (im.decode) im.decode().catch(() => {});
+      im.addEventListener(
+        'error',
+        () => {
+          applyFallback(im);
+        },
+        { once: true }
+      );
 
       this.stackEl.appendChild(im);
 
+      let bg = null;
       if (this.bgStackEl) {
-        const bg = document.createElement('img');
+        bg = document.createElement('img');
         bg.className = 'montage-bg-img';
         bg.alt = '';
         bg.decoding = 'async';
-        bg.src = url;
+        bg.addEventListener('error', () => applyFallback(bg), { once: true });
         this.bgStackEl.appendChild(bg);
         this.bgNodes.push(bg);
       }
 
+      pending.push({ im, bg, url });
       return im;
     });
+    if (this.fillEl) {
+      this.fillEl.style.backgroundImage = '';
+      this.fillEl.classList.remove('is-on');
+    }
+
+    const startLoading = () => {
+      if (gen !== this._buildGen) return;
+      for (const { im, bg, url } of pending) {
+        if (!im.getAttribute('src')) im.src = url;
+        if (bg && !bg.getAttribute('src')) bg.src = url;
+        if (im.decode) im.decode().catch(() => {});
+      }
+    };
+    clearTimeout(this._loadTimer);
+    this._deferredLoad = null;
+    if (defer) {
+      // Caller (main.js) starts this right after the first WebGL frame, so photo downloads
+      // don't compete with scene boot. The montage starts at ~15.71s.
+      this._deferredLoad = startLoading;
+    } else {
+      startLoading();
+    }
+  }
+
+  startLoading() {
+    const fn = this._deferredLoad;
+    this._deferredLoad = null;
+    if (fn) fn();
   }
 
   async replaceAllPhotos(files) {
-    const list = Array.from(files || []).slice(0, 24);
-    if (list.length === 0) return;
+    const raw = Array.from(files || []);
+    if (raw.length === 0) return { accepted: 0, failed: 0, skipped: 0, total: 0 };
+    const list = raw.slice(0, MAX_PHOTOS);
+    // Concurrency 3: keeps peak memory sane on phones while still replacing 14 photos quickly.
+    const results = await mapLimit(list, 3, (f) => compressUploadedPhoto(f));
+    const valid = results.filter((r) => r && r.ok && r.url).map((r) => r.url);
+    const failed = results.filter((r) => !r || !r.ok).length;
+    const skipped = Math.max(0, raw.length - list.length);
+    if (valid.length === 0) {
+      return { accepted: 0, failed, skipped, total: raw.length };
+    }
+    // Only revoke the old blob URLs once we know at least one new photo decoded.
     this.urls.forEach((u) => {
       if (u.startsWith('blob:')) URL.revokeObjectURL(u);
     });
-    this.urls = await Promise.all(list.map((f) => compressUploadedPhoto(f)));
+    this.urls = valid;
     this._buildImageStack();
     this.activeCutIdx = -1;
+    return { accepted: valid.length, failed, skipped, total: raw.length };
   }
 
   reset() {
@@ -668,6 +749,7 @@ export class CinemaPhotoMontage {
     this._warp = 0;
     this._outroAlpha = 1;
     if (this.bridgeEl) this.bridgeEl.classList.remove('firing');
+    if (this.fillEl) this.fillEl.classList.remove('is-on');
     this._setActive(false, true);
   }
 
@@ -691,6 +773,7 @@ export class CinemaPhotoMontage {
       this._emberRaf = 0;
       if (this.emberCtx) this.emberCtx.clearRect(0, 0, this._emberW, this._emberH);
       if (this.frameEl) this.frameEl.className = 'montage-frame';
+      if (this.fillEl) this.fillEl.classList.remove('is-on');
       this.imgNodes.forEach((im) => {
         im.className = 'montage-img';
       });
@@ -706,7 +789,12 @@ export class CinemaPhotoMontage {
   }
 
   _triggerCut(cut, cutIdx) {
+    if (this.imgNodes.length === 0) return;
     const targetIdx = cutIdx % this.imgNodes.length;
+    if (this.fillEl) {
+      this.fillEl.style.backgroundImage = `url(${JSON.stringify(this.urls[targetIdx] || FALLBACK_PHOTO)})`;
+      this.fillEl.classList.add('is-on');
+    }
     for (let i = 0; i < this.imgNodes.length; i++) {
       const im = this.imgNodes[i];
       if (i === targetIdx) {
@@ -732,7 +820,7 @@ export class CinemaPhotoMontage {
       this.counterEl.textContent = `${String(cutIdx + 1).padStart(2, '0')} / ${String(MONTAGE_CUTS.length).padStart(2, '0')}`;
     }
 
-    if (cut.flash) {
+    if (cut.flash && !this.reduceMotion) {
       this._emberPulse = 1.0;
       this.leakEl.classList.remove('flash');
       void this.leakEl.offsetWidth;
@@ -746,7 +834,9 @@ export class CinemaPhotoMontage {
       this._bridgeFired = false;
       if (this.bridgeEl) this.bridgeEl.classList.remove('firing');
       this._setActive(false, true);
-      if (t < MONTAGE_START) this.activeCutIdx = -1;
+      // Free mode: reset cut index too, so switching back mid-montage re-triggers the current photo
+      // (previously the frame stayed blank until the next cut, up to ~0.83s).
+      if (t < MONTAGE_START || isFreeMode) this.activeCutIdx = -1;
       return;
     }
 

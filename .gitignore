@@ -10,3 +10,12 @@ desktop.ini
 *.tmp
 *.bak
 preview_*.html
+
+# Keep original / high-resolution personal photos out of the public repo.
+# (They can still be imported locally with the page's “换照片” button.)
+assets/photos/originals/
+assets/photos/*.jpg
+assets/photos/*.jpeg
+assets/photos/*.heic
+assets/photos/*.psd
+_source/

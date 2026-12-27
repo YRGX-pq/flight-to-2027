@@ -25,12 +25,13 @@ const HAND_CONNECTIONS = [
 ];
 
 export class HandGestureController {
-  constructor({ videoEl, canvasEl, onStatus, onGestureEvent, preferCpuWorker }) {
+  constructor({ videoEl, canvasEl, onStatus, onGestureEvent, onActiveChange, preferCpuWorker }) {
     this.videoEl = videoEl;
     this.canvasEl = canvasEl;
     this.ctx = canvasEl ? canvasEl.getContext('2d') : null;
     this.onStatus = onStatus || (() => {});
     this.onGestureEvent = onGestureEvent || (() => {});
+    this.onActiveChange = typeof onActiveChange === 'function' ? onActiveChange : () => {};
     this.preferCpuWorker = typeof preferCpuWorker === 'function' ? preferCpuWorker : () => !!preferCpuWorker;
 
     this.active = false;
@@ -59,6 +60,8 @@ export class HandGestureController {
     this._fistCharged = false;
     this._targetLm = null;
     this._smoothLm = null;
+    this._lastResultAt = 0;
+    this._scanErrors = 0;
 
     window.addEventListener('pagehide', () => this.stop(true));
     window.addEventListener('beforeunload', () => this.stop(true));
@@ -69,10 +72,11 @@ export class HandGestureController {
   }
 
   async toggle() {
-    if (this.active || this.loading) {
+    if (this.active) {
       this.stop();
       return false;
     }
+    if (this.loading) return false;
     return this.start();
   }
 
@@ -139,6 +143,9 @@ export class HandGestureController {
       this._palmMotion.reset();
       this.active = true;
       this.loading = false;
+      this._lastResultAt = 0;
+      this._scanErrors = 0;
+      this.onActiveChange(true);
       this.onStatus(
         detector.mode === 'worker'
           ? `手势已就绪 (${detector.delegate})`
@@ -201,9 +208,12 @@ export class HandGestureController {
     this._fistCharged = false;
     this._targetLm = null;
     this._smoothLm = null;
+    this._lastResultAt = 0;
+    this._scanErrors = 0;
     if (this.ctx && this.canvasEl) {
       this.ctx.clearRect(0, 0, this.canvasEl.width, this.canvasEl.height);
     }
+    this.onActiveChange(false);
     if (!silent) this.onStatus('手势识别已关闭', 'idle');
   }
 
@@ -217,6 +227,16 @@ export class HandGestureController {
 
       // Render smooth 60fps interpolated hand skeleton overlay on top of hardware-accelerated <video>!
       this._drawSmoothSkeleton();
+
+      // If the detector stopped producing results (worker crash / repeated timeouts), drop the stale
+      // gestures so the camera/fireworks don't keep reacting to a frozen last hand pose.
+      if (this.state.detected && this._lastResultAt && now - this._lastResultAt > 900) {
+        this.state.detected = false;
+        this.state.gesture = 'idle';
+        this.state.charge = 0;
+        this._targetLm = null;
+        this._smoothLm = null;
+      }
 
       if (
         !this._pausedForMontage &&
@@ -232,9 +252,17 @@ export class HandGestureController {
         try {
           const landmarks = await this.detector.scan(this.videoEl, now);
           if (token !== this._token || !this.active) return;
+          this._scanErrors = 0;
           this._onResults(landmarks || [], now);
-        } catch {
-          // Ignore transient single-frame decode glitches without tearing down camera
+        } catch (err) {
+          // Ignore one-off decode glitches, but stop cleanly if the engine is persistently broken.
+          this._scanErrors += 1;
+          if (this._scanErrors >= 4) {
+            console.warn('[HandGesture] inference failed repeatedly, closing:', err);
+            this.onStatus('手势识别异常，已自动关闭 · 可重新开启', 'warn');
+            this.stop(true);
+            return;
+          }
         } finally {
           busy = false;
         }
@@ -285,6 +313,7 @@ export class HandGestureController {
 
   _onResults(lmList, sampledAt = performance.now()) {
     const now = performance.now();
+    this._lastResultAt = now;
 
     if (lmList.length === 0) {
       this._targetLm = null;

@@ -439,7 +439,8 @@ export class NightSkyHorizon {
 
   _buildGoogleFlowSkylineRing() {
     const loader = new THREE.TextureLoader();
-    const panoTex = loader.load('./assets/flow_skyline_pano.jpg');
+    // 2048px WebP (~42KB) instead of the 2720px JPEG (~1.55MB): same skyline, much faster first paint.
+    const panoTex = loader.load('./assets/flow_skyline_pano.webp');
     panoTex.colorSpace = THREE.SRGBColorSpace;
     panoTex.wrapS = THREE.MirroredRepeatWrapping;
     panoTex.wrapT = THREE.ClampToEdgeWrapping;

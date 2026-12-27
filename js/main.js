@@ -16,6 +16,51 @@ import { FPVDroneDirector } from './fpvFlight.js';
 import { CinemaPhotoMontage } from './photoMontage.js';
 import { MusicBeatEngine } from './audio.js';
 import { HandGestureController } from './gestures.js';
+import { CONFIG } from './config.js';
+
+function isInteractiveTarget(target) {
+  return !!(target && target.closest && target.closest('button, a, input, textarea, select, [contenteditable], [role="button"]'));
+}
+
+function showBootOverlay({ text, detail = '', failed = false, showReload = false }) {
+  const el = document.getElementById('boot-overlay');
+  if (!el) return;
+  el.hidden = false;
+  el.classList.remove('boot-hide');
+  el.classList.toggle('boot-failed', failed);
+  const t = document.getElementById('boot-text');
+  const d = document.getElementById('boot-detail');
+  const r = document.getElementById('boot-reload');
+  if (t) t.textContent = text;
+  if (d) d.textContent = detail;
+  if (r) r.hidden = !showReload;
+}
+
+function hideBootOverlay() {
+  window.__FPV_READY__ = true;
+  clearTimeout(window.__FPV_BOOT_TIMER__);
+  const el = document.getElementById('boot-overlay');
+  if (!el) return;
+  el.classList.add('boot-hide');
+  setTimeout(() => {
+    el.hidden = true;
+  }, 650);
+}
+
+function showFatalError(text, detail = '') {
+  window.__FPV_READY__ = true;
+  clearTimeout(window.__FPV_BOOT_TIMER__);
+  document.body.classList.add('boot-failed');
+  showBootOverlay({ text, detail, failed: true, showReload: true });
+}
+
+function hasWebGL2() {
+  try {
+    return !!(window.WebGL2RenderingContext && document.createElement('canvas').getContext('webgl2'));
+  } catch (_) {
+    return false;
+  }
+}
 
 const SUBTITLES = [
   { t: 0.0, cn: '跨年的烟火', en: "New Year's fireworks" },
@@ -49,6 +94,28 @@ class FPVFireworksApp {
     this._perfTier = 1; // 1 = FULL CINEMA | 2 = Balanced (auto on <34fps) | 3 = Smooth Rescue (auto on <22fps / software GPU)
     this._lowFpsSec = 0;
     this._highFpsSec = 0;
+    this._reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this._booted = false;
+    this._blessingModalOpen = false;
+    this._recording = false;
+    this._recordTimer = 0;
+    this._recordLeft = 0;
+    this._blessingText = '';
+    this._musicErrorShown = false;
+    this._dragging = false;
+    this._dragMoved = 0;
+    this._lastX = 0;
+    this._lastY = 0;
+    document.body.classList.toggle('reduce-motion', this._reduceMotion);
+    const mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (mqReduce.addEventListener) {
+      mqReduce.addEventListener('change', (e) => {
+        this._reduceMotion = e.matches;
+        document.body.classList.toggle('reduce-motion', e.matches);
+        if (this.director) this.director.reduceMotion = e.matches;
+        if (this.montage) this.montage.reduceMotion = e.matches;
+      });
+    }
 
     this._initRenderer();
     this._initScene();
@@ -57,7 +124,6 @@ class FPVFireworksApp {
     this._exposeDebug();
 
     this.director.seedOpeningVolley();
-    this._tryStartMusic(false);
 
     this._clock = new THREE.Clock();
     this._animate();
@@ -75,6 +141,17 @@ class FPVFireworksApp {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.stage.appendChild(this.renderer.domElement);
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      showBootOverlay({
+        text: '画面暂时中断，正在尝试恢复…',
+        detail: '如果持续黑屏，请点击“刷新页面”或按 F5 重试。',
+        showReload: true,
+      });
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      if (!document.body.classList.contains('boot-failed')) hideBootOverlay();
+    });
 
     // Detect pure software WebGL renderers (SwiftShader/llvmpipe) & integrated GPUs (Intel Iris Xe / UHD / Vega)
     this._gpuName = 'unknown';
@@ -169,7 +246,7 @@ class FPVFireworksApp {
   }
 
   _initScene() {
-    this.music = new MusicBeatEngine('./assets/bgm.mp3');
+    this.music = new MusicBeatEngine('./assets/bgm.mp3', (err) => this._onMusicError(err));
     this.horizon = new NightSkyHorizon(this.scene, this.isMobile, this.renderer, !this._isIntegratedGpu);
 
     this.pyro = new PhotorealPyroEngine(
@@ -184,7 +261,9 @@ class FPVFireworksApp {
         if (!this.montage || !this.montage.active) {
           if (dist < 145 || type === 'shakuCrackle') {
             const proximity = type === 'shakuCrackle' ? 1.0 : 1 - dist / 145;
-            this.director.addShake(proximity * (type === 'flyThroughCrown' || type === 'shakuCrackle' ? 0.78 : 0.42));
+            if (!this._reduceMotion) {
+              this.director.addShake(proximity * (type === 'flyThroughCrown' || type === 'shakuCrackle' ? 0.78 : 0.42));
+            }
           }
         }
       },
@@ -200,8 +279,10 @@ class FPVFireworksApp {
     );
 
     this.montage = new CinemaPhotoMontage();
+    this.montage.reduceMotion = this._reduceMotion;
 
     this.director = new FPVDroneDirector(this.camera, this.pyro, (strength) => {
+      if (this._reduceMotion) return;
       if (this.el && this.el.beatPulse) {
         this.el.beatPulse.style.opacity = String(Math.min(0.36, 0.20 * strength));
         clearTimeout(this._beatFlashTimer);
@@ -210,15 +291,19 @@ class FPVFireworksApp {
         }, 120);
       }
     });
+    this.director.reduceMotion = this._reduceMotion;
     this.director.jumpTo(0);
 
     this.gestures = new HandGestureController({
       videoEl: document.getElementById('gesture-video'),
       canvasEl: document.getElementById('gesture-canvas'),
       preferCpuWorker: () => this._isIntegratedGpu,
-      onStatus: (msg) => this._showStatus(msg),
-      onGestureEvent: (type, coords) => {
-        this._tryStartMusic(true);
+      onStatus: (msg, level) => this._showStatus(msg, level),
+      onActiveChange: (on) => this._syncGestureUI(on),
+      onGestureEvent: async (type, coords) => {
+        await this._tryStartMusic(true);
+        // Gesture inference is paused during the photo montage; ignore any queued event too.
+        if (this.montage && this.montage.active) return;
         if (type === 'pinch') {
           this.director.fireRapidBurst(coords.x, coords.y);
           this._showStatus('捏合连射');
@@ -246,6 +331,19 @@ class FPVFireworksApp {
       btnPure: document.getElementById('btn-pure'),
       btnPipPure: document.getElementById('btn-pip-pure'),
       btnRestore: document.getElementById('hud-restore'),
+      btnBlessing: document.getElementById('btn-blessing'),
+      btnRecord: document.getElementById('btn-record'),
+      blessingDisplay: document.getElementById('blessing-display'),
+      blessingModal: document.getElementById('blessing-modal'),
+      blessingInput: document.getElementById('blessing-input'),
+      blessingCount: document.getElementById('blessing-count'),
+      blessingSave: document.getElementById('blessing-save'),
+      blessingCancel: document.getElementById('blessing-cancel'),
+      blessingReset: document.getElementById('blessing-reset'),
+      recordOverlay: document.getElementById('record-overlay'),
+      recordCount: document.getElementById('record-count'),
+      recordCancel: document.getElementById('record-cancel'),
+      recordHint: document.getElementById('record-hint'),
       gesturePip: document.getElementById('gesture-pip'),
       gestureBadge: document.getElementById('gesture-badge'),
       statusToast: document.getElementById('status-toast'),
@@ -260,41 +358,49 @@ class FPVFireworksApp {
       const next = this.director.mode === 'auto' ? 'free' : 'auto';
       this.director.setMode(next);
       this.el.btnMode.classList.toggle('active', next === 'free');
+      this.el.btnMode.setAttribute('aria-pressed', String(next === 'free'));
       this.el.btnMode.textContent = next === 'free' ? '自由飞' : '巡航';
       this._showStatus(next === 'free' ? '已切到自由飞' : '已切回巡航');
     });
 
-    this.el.btnSalvo.addEventListener('click', () => {
-      this._tryStartMusic(true);
+    this.el.btnSalvo.addEventListener('click', async () => {
+      await this._tryStartMusic(true);
       this.director.fireWaterfrontWave();
       this._showStatus('跨海齐射');
     });
 
-    this.el.btn2027.addEventListener('click', () => {
-      this._tryStartMusic(true);
+    this.el.btn2027.addEventListener('click', async () => {
+      await this._tryStartMusic(true);
       this.director.launch2027Climax(0.86, true);
       this._showStatus('2027');
     });
 
     this.el.btnPhotos.addEventListener('click', () => this.el.inpPhotos.click());
     this.el.inpPhotos.addEventListener('change', async (e) => {
-      const files = e.target.files;
-      if (files && files.length > 0) {
-        await this.montage.replaceAllPhotos(files);
-        this._showStatus(`已替换为 ${Math.min(24, files.length)} 张照片`);
+      const files = Array.from(e.target.files || []);
+      e.target.value = ''; // allow re-selecting the same files later
+      if (files.length === 0) return;
+      const res = await this.montage.replaceAllPhotos(files);
+      if (res.accepted > 0) {
+        let msg = `已加载 ${res.accepted} 张照片`;
+        if (res.failed) msg += ` · ${res.failed} 张无法解码`;
+        if (res.skipped) msg += ` · 最多 ${CONFIG.maxPhotos} 张，忽略 ${res.skipped} 张`;
+        this._showStatus(msg, res.failed || res.skipped ? 'warn' : 'info');
+      } else {
+        this._showStatus('照片无法解码 · 请换用 JPG / PNG / WebP 后重试', 'warn');
       }
     });
 
     this.el.btnGesture.addEventListener('click', async () => {
-      this._tryStartMusic(true);
-      const ok = await this.gestures.toggle();
-      this.el.btnGesture.classList.toggle('active', ok);
-      this.el.gesturePip.classList.toggle('active', ok);
-      document.body.classList.toggle('gesture-active', ok);
-      if (!ok) {
-        document.body.classList.remove('pure-pip-on');
-        if (this.el.btnPipPure) this.el.btnPipPure.classList.remove('active');
+      if (this.gestures.loading) {
+        this._showStatus('手势引擎正在启动，请稍候…', 'info');
+        return;
       }
+      this._tryStartMusic(true);
+      this.el.btnGesture.setAttribute('aria-busy', 'true');
+      const ok = await this.gestures.toggle();
+      this.el.btnGesture.removeAttribute('aria-busy');
+      this._syncGestureUI(ok);
     });
 
     this.el.btnMute.addEventListener('click', async () => {
@@ -306,17 +412,54 @@ class FPVFireworksApp {
       this._syncMuteUI();
     });
 
-    const togglePure = () => document.body.classList.toggle('pure-mode');
-    this.el.btnPure.addEventListener('click', togglePure);
-    this.el.btnRestore.addEventListener('click', togglePure);
+    this.el.btnPure.addEventListener('click', () => this._togglePureMode());
+    this.el.btnRestore.addEventListener('click', () => this._setPureMode(false));
 
     if (this.el.btnPipPure) {
       this.el.btnPipPure.addEventListener('click', () => {
         if (!document.body.classList.contains('gesture-active')) return;
         const on = document.body.classList.toggle('pure-pip-on');
         this.el.btnPipPure.classList.toggle('active', on);
+        this.el.btnPipPure.setAttribute('aria-pressed', String(on));
       });
     }
+
+    if (this.el.btnBlessing) {
+      this.el.btnBlessing.addEventListener('click', () => this._openBlessingModal());
+    }
+    if (this.el.btnRecord) {
+      this.el.btnRecord.addEventListener('click', () => this._startRecordingMode());
+    }
+    if (this.el.blessingInput) {
+      this.el.blessingInput.addEventListener('input', () => this._updateBlessingCount());
+      this.el.blessingInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          this._closeBlessingModal();
+        }
+      });
+    }
+    if (this.el.blessingSave) {
+      this.el.blessingSave.addEventListener('click', () => this._saveBlessing());
+    }
+    if (this.el.blessingCancel) {
+      this.el.blessingCancel.addEventListener('click', () => this._closeBlessingModal());
+    }
+    if (this.el.blessingReset) {
+      this.el.blessingReset.addEventListener('click', () => this._resetBlessing());
+    }
+    if (this.el.blessingModal) {
+      this.el.blessingModal.addEventListener('click', (e) => {
+        if (e.target === this.el.blessingModal) this._closeBlessingModal();
+      });
+    }
+    if (this.el.recordCancel) {
+      this.el.recordCancel.addEventListener('click', () => this._cancelRecordingMode());
+    }
+
+    this._loadBlessing();
+    this._syncMuteUI();
+    this._setPureMode(false);
   }
 
   async _tryStartMusic(fromUserGesture = false) {
@@ -325,56 +468,283 @@ class FPVFireworksApp {
       this._syncMuteUI();
       return true;
     }
-    const ok = await this.music.play();
+    let ok = false;
+    try {
+      ok = await this.music.play();
+    } catch (err) {
+      this._onMusicError(err);
+      return false;
+    }
     if (ok) {
       if (fromUserGesture && this.music.audioEl.currentTime < 0.35) {
         this.director.jumpTo(0);
         this.montage.reset();
       }
+      this.el.musicPrompt.textContent = '点击开启音乐';
       this.el.musicPrompt.classList.add('hidden');
       this._syncMuteUI();
       if (fromUserGesture) this._showStatus('已开启音乐');
       return true;
     } else {
       this.el.musicPrompt.classList.remove('hidden');
+      this.el.musicPrompt.textContent = this.music.loadError ? '音乐加载失败 · 点击重试' : '点击开启音乐';
       this._syncMuteUI();
       return false;
     }
   }
 
-  _syncMuteUI() {
-    const on = this.music.isPlaying && !this.music.muted;
-    this.el.btnMute.textContent = on ? '音乐' : '静音';
-    this.el.btnMute.classList.toggle('active', on);
+  _onMusicError(err) {
+    // Autoplay rejection is normal (browser requires a click); it is not a load failure.
+    if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
+    this.music.loadError = true;
+    if (!this.el) return;
+    this.el.musicPrompt.textContent = '音乐加载失败 · 点击重试';
+    this.el.musicPrompt.classList.remove('hidden');
+    if (!this._musicErrorShown) {
+      this._musicErrorShown = true;
+      this._showStatus('音乐加载失败，可点击“点击重试”或静音继续观看', 'warn');
+    }
   }
 
-  _showStatus(msg) {
-    this.el.statusToast.textContent = msg;
-    this.el.statusToast.classList.add('show');
+  _syncMuteUI() {
+    const on = this.music.isPlaying && !this.music.muted;
+    const label = !this.music.isPlaying ? '开启音乐' : this.music.muted ? '已静音' : '音乐';
+    this.el.btnMute.textContent = label;
+    this.el.btnMute.classList.toggle('active', on);
+    this.el.btnMute.setAttribute('aria-pressed', String(on));
+    this.el.btnMute.title = on ? '静音音乐 (M)' : '开启音乐 (M)';
+  }
+
+  _showStatus(msg, level = 'info') {
+    const el = this.el && this.el.statusToast;
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('warn', 'error');
+    if (level === 'warn' || level === 'error') el.classList.add(level);
+    el.classList.add('show');
     clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => {
-      this.el.statusToast.classList.remove('show');
-    }, 2800);
+      el.classList.remove('show');
+    }, level === 'warn' || level === 'error' ? 3800 : 2800);
+  }
+
+  _syncGestureUI(on) {
+    if (!this.el) return;
+    this.el.btnGesture.classList.toggle('active', !!on);
+    this.el.btnGesture.setAttribute('aria-pressed', String(!!on));
+    this.el.gesturePip.classList.toggle('active', !!on);
+    document.body.classList.toggle('gesture-active', !!on);
+    if (!on) {
+      document.body.classList.remove('pure-pip-on');
+      if (this.el.btnPipPure) {
+        this.el.btnPipPure.classList.remove('active');
+        this.el.btnPipPure.setAttribute('aria-pressed', 'false');
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // 祝福语：localStorage 持久化，在 2027 终场以一块暖金玻璃卡片显示
+  // -------------------------------------------------------------------------
+  _loadBlessing() {
+    let text = CONFIG.blessing.defaultText;
+    try {
+      const saved = window.localStorage.getItem(CONFIG.blessing.storageKey);
+      if (saved !== null) text = saved;
+    } catch (_) {}
+    this._blessingText = text;
+    if (this.el.blessingDisplay) this.el.blessingDisplay.textContent = text;
+  }
+
+  _updateBlessingCount() {
+    if (!this.el.blessingInput || !this.el.blessingCount) return;
+    const len = (this.el.blessingInput.value || '').length;
+    this.el.blessingCount.textContent = `${len} / ${CONFIG.blessing.maxLength}`;
+  }
+
+  _openBlessingModal() {
+    if (!this.el.blessingModal || this._blessingModalOpen) return;
+    if (this._recording) return;
+    this._clearHeldKeys?.();
+    this._blessingModalOpen = true;
+    this.el.blessingInput.value = this._blessingText;
+    this._updateBlessingCount();
+    this.el.blessingModal.hidden = false;
+    this._syncInteractiveState();
+    setTimeout(() => {
+      try {
+        this.el.blessingInput.focus();
+        this.el.blessingInput.select();
+      } catch (_) {}
+    }, 30);
+  }
+
+  _closeBlessingModal(focusBack = true) {
+    if (!this.el.blessingModal || !this._blessingModalOpen) return;
+    this._blessingModalOpen = false;
+    this.el.blessingModal.hidden = true;
+    this._syncInteractiveState();
+    if (focusBack && this.el.btnBlessing && !document.body.classList.contains('pure-mode')) {
+      try {
+        this.el.btnBlessing.focus({ preventScroll: true });
+      } catch (_) {}
+    }
+  }
+
+  _saveBlessing() {
+    if (!this.el.blessingInput) return;
+    const raw = (this.el.blessingInput.value || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, CONFIG.blessing.maxLength);
+    this._blessingText = raw;
+    try {
+      window.localStorage.setItem(CONFIG.blessing.storageKey, raw);
+    } catch (_) {}
+    if (this.el.blessingDisplay) this.el.blessingDisplay.textContent = raw;
+    this._closeBlessingModal(false);
+    this._showStatus(raw ? '祝福语已更新 · 2027 终场时显示' : '已清空祝福语（终场不显示）');
+  }
+
+  _resetBlessing() {
+    if (!this.el.blessingInput) return;
+    this.el.blessingInput.value = CONFIG.blessing.defaultText;
+    this._updateBlessingCount();
+    this._saveBlessing();
+  }
+
+  // -------------------------------------------------------------------------
+  // 录屏模式：倒计时 → 从片头开始 + 隐藏 HUD + 请求全屏（配合系统录屏）
+  // -------------------------------------------------------------------------
+  async _startRecordingMode() {
+    if (this._recording) {
+      this._cancelRecordingMode();
+      return;
+    }
+    if (this._blessingModalOpen) this._closeBlessingModal(false);
+    this._clearHeldKeys?.();
+    this._recording = true;
+    this._recordLeft = CONFIG.recording.countdown;
+
+    this.el.recordOverlay.hidden = false;
+    this.el.recordOverlay.classList.add('active');
+    this.el.recordCount.hidden = false;
+    this.el.recordCount.textContent = String(CONFIG.recording.countdown);
+    if (this.el.recordHint) {
+      this.el.recordHint.textContent = '请现在开始系统录屏，倒计时结束后自动从片头播放（按 H 可退出纯净模式）';
+    }
+
+    // Enter pure mode + request fullscreen synchronously inside the user gesture.
+    this._setPureMode(true);
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        const p = document.documentElement.requestFullscreen();
+        if (p && p.catch) p.catch(() => {});
+      }
+    } catch (_) {}
+
+    // Unlock/start music inside the same gesture, then pause + rewind for the countdown.
+    await this._tryStartMusic(true);
+    try {
+      this.music.audioEl.pause();
+      this.music.seek(0);
+    } catch (_) {}
+    if (!this._recording) return;
+
+    clearInterval(this._recordTimer);
+    this._recordTimer = setInterval(() => {
+      this._recordLeft -= 1;
+      if (this._recordLeft > 0) {
+        if (this.el.recordCount) this.el.recordCount.textContent = String(this._recordLeft);
+      } else {
+        this._finishRecordingMode();
+      }
+    }, 1000);
+  }
+
+  async _finishRecordingMode() {
+    clearInterval(this._recordTimer);
+    this._recordTimer = 0;
+    this._recording = false;
+    if (this.el.recordOverlay) {
+      this.el.recordOverlay.hidden = true;
+      this.el.recordOverlay.classList.remove('active');
+    }
+    this.director.jumpTo(0);
+    this.montage.reset();
+    try {
+      this.music.seek(0);
+    } catch (_) {}
+    await this._tryStartMusic(true);
+    // Guarantee a clean start even if audio failed to load/play.
+    this.director.jumpTo(0);
+    this.montage.reset();
+  }
+
+  _cancelRecordingMode() {
+    if (!this._recording) return;
+    clearInterval(this._recordTimer);
+    this._recordTimer = 0;
+    this._recording = false;
+    if (this.el.recordOverlay) {
+      this.el.recordOverlay.hidden = true;
+      this.el.recordOverlay.classList.remove('active');
+    }
+    this._setPureMode(false);
+    // Resume at the current visual position instead of forcing a restart.
+    try {
+      this.music.seek(this.director.loopTime);
+      if (this.music.isPlaying) {
+        const p = this.music.audioEl.play();
+        if (p && p.catch) p.catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  _setPureMode(on) {
+    document.body.classList.toggle('pure-mode', !!on);
+    this._syncInteractiveState();
+  }
+
+  _togglePureMode() {
+    this._setPureMode(!document.body.classList.contains('pure-mode'));
+  }
+
+  _syncInteractiveState() {
+    const modal = this._blessingModalOpen;
+    const pure = document.body.classList.contains('pure-mode');
+    const hud = document.getElementById('hud');
+    const author = document.getElementById('author-credit');
+    const pureControls = document.getElementById('pure-controls');
+    if (hud) hud.inert = pure || modal;
+    if (author) author.inert = pure || modal;
+    if (pureControls) pureControls.inert = !pure || modal;
   }
 
   _initInputs() {
     const dom = this.renderer.domElement;
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    let dragMoved = 0;
+    const endDrag = () => {
+      this._dragging = false;
+    };
+    this._clearHeldKeys = () => {
+      this.spaceHeld = false;
+      this.shiftHeld = false;
+      ['w', 'a', 's', 'd'].forEach((k) => this.director.setKey(k, false));
+      endDrag();
+    };
 
     window.addEventListener('pointermove', (e) => {
-      if (dragging) {
-        const dx = (e.clientX - lastX) / window.innerWidth;
-        const dy = (e.clientY - lastY) / window.innerHeight;
-        dragMoved += Math.hypot(e.clientX - lastX, e.clientY - lastY);
-        lastX = e.clientX;
-        lastY = e.clientY;
+      if (this._dragging) {
+        const dx = (e.clientX - this._lastX) / window.innerWidth;
+        const dy = (e.clientY - this._lastY) / window.innerHeight;
+        this._dragMoved += Math.hypot(e.clientX - this._lastX, e.clientY - this._lastY);
+        this._lastX = e.clientX;
+        this._lastY = e.clientY;
         this.director.addLookAroundDelta(dx, dy);
         return;
       }
       if (this.gestures.active && this.gestures.state.detected) return;
+      if (isInteractiveTarget(e.target)) return;
       const nx = (e.clientX / window.innerWidth) * 2 - 1;
       const ny = -((e.clientY / window.innerHeight) * 2 - 1);
       this.director.setSteer(nx * 0.78, ny * 0.62);
@@ -382,61 +752,49 @@ class FPVFireworksApp {
 
     dom.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-      dragMoved = 0;
+      this._dragging = true;
+      this._lastX = e.clientX;
+      this._lastY = e.clientY;
+      this._dragMoved = 0;
+      try {
+        dom.setPointerCapture(e.pointerId);
+      } catch (_) {}
       this._tryStartMusic(true);
     });
 
     window.addEventListener('pointerup', (e) => {
-      if (!dragging) return;
-      dragging = false;
+      if (!this._dragging) return;
+      endDrag();
       // Clean click launches a rising waterline firework to the cursor; dragging looks around / glances back!
-      if (dragMoved < 8) {
+      if (this._dragMoved < 8) {
         const nx = (e.clientX / window.innerWidth) * 2 - 1;
         const ny = -((e.clientY / window.innerHeight) * 2 - 1);
         this.director.fireAhead(nx, ny, false);
       }
     });
+    window.addEventListener('pointercancel', endDrag);
+    dom.addEventListener('lostpointercapture', endDrag);
 
     dom.addEventListener('dblclick', () => {
       this.director.resetLookAround();
     });
 
-    window.addEventListener('keydown', (e) => {
-      if (e.code === 'Space') {
-        e.preventDefault();
-        this._tryStartMusic(true);
-        this.spaceHeld = true;
-      } else if (e.key === 'Shift') {
-        this.shiftHeld = true;
-      } else if (['w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(e.key)) {
-        this.director.setKey(e.key, true);
-      } else if (e.key === 'v' || e.key === 'V') {
-        this.el.btnMode.click();
-      } else if (e.key === '2') {
-        this.el.btn2027.click();
-      } else if (e.key === 'h' || e.key === 'H') {
-        document.body.classList.toggle('pure-mode');
-      } else if (e.key === 'p' || e.key === 'P') {
-        if (document.body.classList.contains('pure-mode') && this.el.btnPipPure) {
-          this.el.btnPipPure.click();
-        }
-      } else if (e.key === 'm' || e.key === 'M') {
-        this.el.btnMute.click();
-      } else if (e.key === 'g' || e.key === 'G') {
-        this.el.btnGesture.click();
-      } else if (e.key === 'f' || e.key === 'F') {
-        this.el.btnSalvo.click();
-      }
-    });
+    window.addEventListener('keydown', (e) => this._onKeyDown(e));
 
     window.addEventListener('keyup', (e) => {
       if (e.code === 'Space') this.spaceHeld = false;
       if (e.key === 'Shift') this.shiftHeld = false;
       if (['w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(e.key)) {
         this.director.setKey(e.key, false);
+      }
+    });
+    window.addEventListener('blur', () => this._clearHeldKeys());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this._clearHeldKeys();
+      } else if (this._clock) {
+        // Discard the huge delta accumulated while the tab was hidden.
+        this._clock.getDelta();
       }
     });
 
@@ -453,6 +811,82 @@ class FPVFireworksApp {
       this.pyro.onResize(this._curDpr);
       this.horizon.onResize(this._curDpr);
     });
+  }
+
+  _onKeyDown(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (this._blessingModalOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this._closeBlessingModal();
+      }
+      return;
+    }
+    if (this._recording) {
+      if (e.key === 'Escape' || e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        this._cancelRecordingMode();
+      }
+      return;
+    }
+    if (isInteractiveTarget(e.target) && (e.code === 'Space' || e.key === 'Enter')) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      this._tryStartMusic(true);
+      this.spaceHeld = true;
+      return;
+    }
+    if (e.key === 'Shift') {
+      this.shiftHeld = true;
+      return;
+    }
+    if (['w', 'a', 's', 'd', 'W', 'A', 'S', 'D'].includes(e.key)) {
+      this.director.setKey(e.key, true);
+      return;
+    }
+    if (e.repeat) return;
+    switch (e.key) {
+      case 'v':
+      case 'V':
+        this.el.btnMode.click();
+        break;
+      case '2':
+        this.el.btn2027.click();
+        break;
+      case 'h':
+      case 'H':
+        this._togglePureMode();
+        break;
+      case 'p':
+      case 'P':
+        if (document.body.classList.contains('pure-mode') && this.el.btnPipPure) this.el.btnPipPure.click();
+        break;
+      case 'm':
+      case 'M':
+        this.el.btnMute.click();
+        break;
+      case 'g':
+      case 'G':
+        this.el.btnGesture.click();
+        break;
+      case 'f':
+      case 'F':
+        this.el.btnSalvo.click();
+        break;
+      case 'b':
+      case 'B':
+        this._openBlessingModal();
+        break;
+      case 'r':
+      case 'R':
+        this._startRecordingMode();
+        break;
+      case 'Escape':
+        if (document.body.classList.contains('pure-mode')) this._setPureMode(false);
+        break;
+      default:
+        break;
+    }
   }
 
   _exposeDebug() {
@@ -482,6 +916,16 @@ class FPVFireworksApp {
         gestureDelegate: this.gestures.detector ? this.gestures.detector.delegate : 'off',
       }),
       playMusic: () => this._tryStartMusic(true),
+      openBlessing: () => this._openBlessingModal(),
+      record: () => this._startRecordingMode(),
+      audioInfo: () => ({
+        duration: this.music.audioEl.duration,
+        currentTime: this.music.audioEl.currentTime,
+        paused: this.music.audioEl.paused,
+        muted: this.music.muted,
+        loopTime: this.director.loopTime,
+      }),
+      blessing: () => this._blessingText,
     };
   }
 
@@ -611,11 +1055,13 @@ class FPVFireworksApp {
     this.pyro.bokehBoost = isParticleSlowMo ? 1.0 : 0.0;
 
     this.montage.update(this.director.loopTime, isFree);
+    // MediaPipe inference is expensive; pause it during the photo montage so the beat cuts stay locked.
+    this.gestures.setPaused(this.montage.active);
     this.pyro.update(this.elapsed, rawDt * this.particleScale, rocketDt);
     this.horizon.update(this.elapsed, rawDt, this.camera.position);
 
     const musicKick = Math.max(this.music.beatPulse, this.director.beatFlash);
-    if (this.music.beatPulse > 0.35 && !this.montage.active && !this.director.inVocalSlowMo) {
+    if (this.music.beatPulse > 0.35 && !this._reduceMotion && !this.montage.active && !this.director.inVocalSlowMo) {
       this.director.addShake(this.music.beatPulse * 0.16);
     }
     // Calm, razor-sharp non-glaring bloom during Acts 1-4 flight (`~0.34-0.48`, threshold `0.62`),
@@ -663,6 +1109,17 @@ class FPVFireworksApp {
       this.el.subEn.textContent = SUBTITLES[sIdx].en;
     }
 
+    // Custom blessing card: appears under the formed `2027` + golden rain during the finale.
+    if (this.el.blessingDisplay) {
+      const showBlessing =
+        !!this._blessingText &&
+        !isFree &&
+        !this.montage.active &&
+        tLoop >= CONFIG.blessing.showFrom &&
+        tLoop < CONFIG.blessing.showUntil;
+      this.el.blessingDisplay.classList.toggle('visible', showBlessing);
+    }
+
     // Adaptive Planar Mirror Reflection pass (Tier 3 skips redraw behind photos to keep beat-cuts locked on-time!)
     if (!(this._perfTier === 3 && this.montage.active)) {
       const reflStep = this.montage.active ? this._reflectInterval * 2 : this._reflectInterval;
@@ -670,9 +1127,31 @@ class FPVFireworksApp {
       this._forceReflect = false;
     }
     this.composer.render();
+    if (!this._booted) {
+      this._booted = true;
+      // Start photos + optional autoplay attempt only after the first WebGL frame is on screen,
+      // so they no longer compete with scene boot for bandwidth/main-thread time.
+      this.montage.startLoading();
+      this._tryStartMusic(false);
+      hideBootOverlay();
+    }
   }
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  new FPVFireworksApp();
+  const reloadBtn = document.getElementById('boot-reload');
+  if (reloadBtn) reloadBtn.addEventListener('click', () => window.location.reload());
+  if (!hasWebGL2()) {
+    showFatalError(
+      '当前浏览器或设备未启用 WebGL2',
+      '请使用最新版 Chrome / Edge / Safari，并在浏览器设置中开启“使用硬件加速”；或换一台设备打开。'
+    );
+    return;
+  }
+  try {
+    window.__FPV_PYRO_APP__ = new FPVFireworksApp();
+  } catch (err) {
+    console.error('[flight-to-2027] boot failed:', err);
+    showFatalError('页面初始化失败', '请刷新重试；若仍失败，请使用最新版 Chrome / Edge / Safari 打开。');
+  }
 });
