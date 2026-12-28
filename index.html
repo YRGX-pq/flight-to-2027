@@ -13,7 +13,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#010104" />
   <title>2027 跨年烟火大会</title>
-  <meta name="description" content="2027 跨年烟火大会 · FPV 模拟穿越互动网页 · 125.85 BPM 音乐卡点 · 14 拍照片快闪 · 本地手势识别 · 可写祝福语 · 录屏模式。基于 吮指原味小p 原作的非商用 Fork。" />
+  <meta name="description" content="2027 跨年烟火大会 · FPV 模拟穿越互动网页 · 125.85 BPM 音乐卡点 · 1–100 张照片快闪 · 本地手势识别 · 可写祝福语 · 换音乐 · 录屏模式。基于 吮指原味小p 原作的非商用 Fork。" />
   <meta name="author" content="原作：吮指原味小p (cccwinp)；Fork 更新：YRGX-pq" />
   <link rel="canonical" href="https://yrgx-pq.github.io/flight-to-2027/" />
   <meta property="og:type" content="website" />
@@ -21,14 +21,14 @@
   <meta property="og:locale" content="zh_CN" />
   <meta property="og:url" content="https://yrgx-pq.github.io/flight-to-2027/" />
   <meta property="og:title" content="2027 跨年烟火大会" />
-  <meta property="og:description" content="FPV 模拟穿越跨年烟火 · 125.85 BPM 音乐卡点 · 14 拍照片快闪 · 本地手势识别 · 可写祝福语 · 录屏模式 · 原作：吮指原味小p" />
+  <meta property="og:description" content="FPV 模拟穿越跨年烟火 · 125.85 BPM 音乐卡点 · 1–100 张照片快闪 · 本地手势识别 · 可写祝福语 · 换音乐 · 录屏模式 · 原作：吮指原味小p" />
   <meta property="og:image" content="https://yrgx-pq.github.io/flight-to-2027/docs/og-cover.jpg" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="2027 跨年烟火大会 · 满屏金色四尺玉终场" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="2027 跨年烟火大会" />
-  <meta name="twitter:description" content="FPV 模拟穿越跨年烟火 · 125.85 BPM 音乐卡点 · 14 拍照片快闪 · 本地手势识别 · 可写祝福语 · 录屏模式" />
+  <meta name="twitter:description" content="FPV 模拟穿越跨年烟火 · 125.85 BPM 音乐卡点 · 1–100 张照片快闪 · 本地手势识别 · 可写祝福语 · 换音乐 · 录屏模式" />
   <meta name="twitter:image" content="https://yrgx-pq.github.io/flight-to-2027/docs/og-cover.jpg" />
   <link rel="apple-touch-icon" href="./docs/apple-touch-icon.png" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23050712'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23fff4cc'/%3E%3Cpath d='M16 4v7M16 21v7M4 16h7M21 16h7M7.5 7.5l5 5M19.5 19.5l5 5M24.5 7.5l-5 5M12.5 19.5l-5 5' stroke='%23ffd27d' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E" />
@@ -110,7 +110,8 @@
       <button id="btn-mode" class="pill-btn" type="button" title="切换巡航 / 自由飞 (V)" aria-pressed="false">巡航</button>
       <button id="btn-salvo" class="pill-btn" type="button" title="齐射烟花 (F)">齐射</button>
       <button id="btn-2027" class="pill-btn" type="button" title="绽放 2027 (2)">2027</button>
-      <button id="btn-photos" class="pill-btn" type="button" title="替换本地照片（最多 14 张，仅本地处理）">换照片</button>
+      <button id="btn-photos" class="pill-btn" type="button" title="替换本地照片（最多 100 张，仅本地处理）">换照片</button>
+      <button id="btn-music" class="pill-btn" type="button" title="更换音乐 (N)">换歌</button>
       <input id="inp-photos" type="file" accept="image/*" multiple hidden />
       <button id="btn-gesture" class="pill-btn" type="button" title="摄像头手势控制 (G)" aria-pressed="false" aria-describedby="gesture-help">手势</button>
       <button id="btn-mute" class="pill-btn" type="button" title="开启或静音音乐 (M)" aria-pressed="false">开启音乐</button>
@@ -155,6 +156,23 @@
       <div class="modal-actions">
         <button id="blessing-cancel" type="button" class="pill-btn">取消</button>
         <button id="blessing-save" type="button" class="pill-btn primary">保存并显示</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Music selector: built-in 125.85 BPM tracks + custom local upload -->
+  <div id="music-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="music-title" hidden>
+    <div class="modal-card music-card">
+      <h2 id="music-title">换音乐</h2>
+      <p class="modal-hint">默认是原版 BGM。内置备选均为 <strong>125.85 BPM / 30 秒</strong>，与 14 拍照片切点和 2027 终场完整卡点；也可以上传自己的音乐，页面会自动检测节拍并对齐照片切点。</p>
+      <div id="music-options" class="track-list" role="group" aria-label="内置音乐"></div>
+      <div class="music-custom">
+        <button id="btn-music-custom" class="track-option custom" type="button">选择本地音频…</button>
+        <input id="inp-music" type="file" accept="audio/*" hidden />
+        <p id="music-custom-status" class="music-custom-status">支持 MP3 / M4A / WAV / OGG 等浏览器可解码格式；至少 30 秒；自定义音乐仅当前会话有效，刷新后恢复上次选中的内置曲目。</p>
+      </div>
+      <div class="modal-actions">
+        <button id="music-close" type="button" class="pill-btn">关闭</button>
       </div>
     </div>
   </div>

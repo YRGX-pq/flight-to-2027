@@ -13,11 +13,12 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { PhotorealPyroEngine } from './pyroEngine.js';
 import { NightSkyHorizon } from './skyHorizon.js';
 import { FPVDroneDirector } from './fpvFlight.js';
-import { CinemaPhotoMontage } from './photoMontage.js';
+import { CinemaPhotoMontage, MONTAGE_CUTS, MONTAGE_END } from './photoMontage.js';
 import { MusicBeatEngine } from './audio.js';
 import { HandGestureController } from './gestures.js';
 import { CONFIG } from './config.js';
 import { MeteorShower } from './meteorShower.js';
+import { analyzeBeatGrid, buildPhotoCutPlan } from './beatSync.js';
 
 function isInteractiveTarget(target) {
   return !!(target && target.closest && target.closest('button, a, input, textarea, select, [contenteditable], [role="button"]'));
@@ -103,6 +104,17 @@ class FPVFireworksApp {
     this._recordLeft = 0;
     this._blessingText = '';
     this._meteorOn = true;
+    this._musicModalOpen = false;
+    this._musicBusy = false;
+    this._musicRequestSeq = 0;
+    this._tracks = (CONFIG.music && Array.isArray(CONFIG.music.tracks)) ? CONFIG.music.tracks.slice() : [];
+    this._currentTrack = this._loadTrackPref();
+    this._currentTrackId = this._currentTrack ? this._currentTrack.id : '';
+    this._customTrackUrl = null;
+    this._customTrackName = '';
+    this._customPlan = null;
+    this._customAnalysis = null;
+    this._photoPlan = null;
     this._musicErrorShown = false;
     this._dragging = false;
     this._dragMoved = 0;
@@ -249,7 +261,10 @@ class FPVFireworksApp {
   }
 
   _initScene() {
-    this.music = new MusicBeatEngine('./assets/bgm.mp3', (err) => this._onMusicError(err));
+    this.music = new MusicBeatEngine(
+      this._currentTrack ? this._currentTrack.src : './assets/bgm.mp3',
+      (err) => this._onMusicError(err)
+    );
     this.horizon = new NightSkyHorizon(this.scene, this.isMobile, this.renderer, !this._isIntegratedGpu);
 
     this.pyro = new PhotorealPyroEngine(
@@ -283,6 +298,7 @@ class FPVFireworksApp {
 
     this.montage = new CinemaPhotoMontage();
     this.montage.reduceMotion = this._reduceMotion;
+    this._applyPhotoCutTiming();
     this.meteors = new MeteorShower(
       document.getElementById('meteor-shower'),
       CONFIG.meteors,
@@ -334,6 +350,7 @@ class FPVFireworksApp {
       btnSalvo: document.getElementById('btn-salvo'),
       btn2027: document.getElementById('btn-2027'),
       btnPhotos: document.getElementById('btn-photos'),
+      btnMusic: document.getElementById('btn-music'),
       inpPhotos: document.getElementById('inp-photos'),
       btnGesture: document.getElementById('btn-gesture'),
       btnMute: document.getElementById('btn-mute'),
@@ -343,6 +360,12 @@ class FPVFireworksApp {
       btnBlessing: document.getElementById('btn-blessing'),
       btnMeteor: document.getElementById('btn-meteor'),
       btnRecord: document.getElementById('btn-record'),
+      musicModal: document.getElementById('music-modal'),
+      musicOptions: document.getElementById('music-options'),
+      btnMusicCustom: document.getElementById('btn-music-custom'),
+      inpMusic: document.getElementById('inp-music'),
+      musicCustomStatus: document.getElementById('music-custom-status'),
+      musicClose: document.getElementById('music-close'),
       blessingDisplay: document.getElementById('blessing-display'),
       blessingModal: document.getElementById('blessing-modal'),
       blessingInput: document.getElementById('blessing-input'),
@@ -390,16 +413,47 @@ class FPVFireworksApp {
       const files = Array.from(e.target.files || []);
       e.target.value = ''; // allow re-selecting the same files later
       if (files.length === 0) return;
+      if (files.length > 14) this._showStatus(`正在处理 ${Math.min(files.length, CONFIG.maxPhotos)} 张照片…`, 'info');
       const res = await this.montage.replaceAllPhotos(files);
       if (res.accepted > 0) {
+        const plan = this._applyPhotoCutTiming();
         let msg = `已加载 ${res.accepted} 张照片`;
         if (res.failed) msg += ` · ${res.failed} 张无法解码`;
         if (res.skipped) msg += ` · 最多 ${CONFIG.maxPhotos} 张，忽略 ${res.skipped} 张`;
+        if (this._currentTrackId === 'custom') {
+          msg += plan && !plan.fallback ? ' · 切点已按节拍对齐' : ' · 切点按内置节拍排列';
+        } else if (res.accepted !== 14) {
+          msg += ' · 切点按节拍重排';
+        }
         this._showStatus(msg, res.failed || res.skipped ? 'warn' : 'info');
       } else {
         this._showStatus('照片无法解码 · 请换用 JPG / PNG / WebP 后重试', 'warn');
       }
     });
+
+    if (this.el.btnMusic) {
+      this.el.btnMusic.addEventListener('click', () => this._openMusicModal());
+    }
+    if (this.el.btnMusicCustom) {
+      this.el.btnMusicCustom.addEventListener('click', () => {
+        if (!this._musicBusy && this.el.inpMusic) this.el.inpMusic.click();
+      });
+    }
+    if (this.el.inpMusic) {
+      this.el.inpMusic.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        e.target.value = '';
+        if (file) this._handleCustomMusicFile(file);
+      });
+    }
+    if (this.el.musicClose) {
+      this.el.musicClose.addEventListener('click', () => this._closeMusicModal());
+    }
+    if (this.el.musicModal) {
+      this.el.musicModal.addEventListener('click', (e) => {
+        if (e.target === this.el.musicModal) this._closeMusicModal();
+      });
+    }
 
     this.el.btnGesture.addEventListener('click', async () => {
       if (this.gestures.loading) {
@@ -470,6 +524,9 @@ class FPVFireworksApp {
       this.el.recordCancel.addEventListener('click', () => this._cancelRecordingMode());
     }
 
+    this._musicCustomHint = this.el.musicCustomStatus ? this.el.musicCustomStatus.textContent : '';
+    this._buildMusicOptions();
+    this._updateMusicTrackUI();
     this._loadBlessing();
     this._syncMuteUI();
     this._setMeteorEnabled(this._loadMeteorPref(), false);
@@ -508,6 +565,310 @@ class FPVFireworksApp {
     this._setMeteorEnabled(!this._meteorOn, true);
   }
 
+  // -------------------------------------------------------------------------
+  // 换音乐：内置 125.85 BPM 曲目 + 自定义上传（自动检测节拍并对齐照片切点）
+  // -------------------------------------------------------------------------
+  _loadTrackPref() {
+    let id = null;
+    try {
+      id = window.localStorage.getItem(
+        (CONFIG.music && CONFIG.music.storageKey) || 'flight-to-2027:track'
+      );
+    } catch (_) {}
+    const found = this._tracks.find((t) => t.id === id);
+    return found || this._tracks[0] || {
+      id: 'original',
+      name: '原版 · 跨年烟火',
+      src: './assets/bgm.mp3',
+      bpm: 125.85,
+      duration: 30.025,
+    };
+  }
+
+  _buildMusicOptions() {
+    if (!this.el.musicOptions) return;
+    this.el.musicOptions.textContent = '';
+    this._trackButtons = new Map();
+    for (const t of this._tracks) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'track-option';
+      btn.dataset.trackId = t.id;
+      btn.setAttribute('aria-pressed', 'false');
+      const head = document.createElement('span');
+      head.className = 'track-option-head';
+      const name = document.createElement('span');
+      name.className = 'track-option-name';
+      name.textContent = t.name;
+      const tag = document.createElement('span');
+      tag.className = 'track-option-tag';
+      tag.textContent = t.tag || '内置';
+      head.append(name, tag);
+      const desc = document.createElement('span');
+      desc.className = 'track-option-desc';
+      desc.textContent = t.desc || '';
+      const meta = document.createElement('span');
+      meta.className = 'track-option-meta';
+      meta.textContent = `${Number(t.bpm).toFixed(2)} BPM · ${(Math.round(Number(t.duration) * 10) / 10).toFixed(1)}s`;
+      btn.append(head, desc, meta);
+      btn.addEventListener('click', () => {
+        if (!this._musicBusy) this._selectTrackById(t.id);
+      });
+      this.el.musicOptions.appendChild(btn);
+      this._trackButtons.set(t.id, btn);
+    }
+  }
+
+  _updateMusicTrackUI() {
+    if (this._trackButtons) {
+      for (const [id, btn] of this._trackButtons) {
+        const on = !this._customTrackUrl && this._currentTrackId === id;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', String(on));
+        btn.disabled = this._musicBusy;
+      }
+    }
+    if (this.el && this.el.btnMusicCustom) {
+      const isCustom = this._currentTrackId === 'custom' && !!this._customTrackUrl;
+      this.el.btnMusicCustom.classList.toggle('active', isCustom);
+      this.el.btnMusicCustom.setAttribute('aria-pressed', String(isCustom));
+      this.el.btnMusicCustom.textContent = isCustom
+        ? `已选：${this._customTrackName || '自定义音乐'}（点击更换）`
+        : '选择本地音频…';
+      this.el.btnMusicCustom.disabled = this._musicBusy;
+      this.el.btnMusicCustom.setAttribute('aria-busy', String(this._musicBusy));
+    }
+    if (this.el && this.el.btnMusic) {
+      const cur = this._currentTrackId === 'custom'
+        ? (this._customTrackName || '自定义音乐')
+        : (this._currentTrack ? this._currentTrack.name : '原版');
+      this.el.btnMusic.title = `更换音乐 (N) · 当前：${cur}`;
+    }
+  }
+
+  _setMusicCustomStatus(msg, kind = '') {
+    const el = this.el && this.el.musicCustomStatus;
+    if (!el) return;
+    el.textContent = msg || this._musicCustomHint || '';
+    el.classList.toggle('busy', kind === 'busy');
+    el.classList.toggle('error', kind === 'error');
+  }
+
+  _openMusicModal() {
+    if (!this.el.musicModal || this._musicModalOpen) return;
+    if (this._recording || this._musicBusy) return;
+    if (this._blessingModalOpen) this._closeBlessingModal(false);
+    this._clearHeldKeys?.();
+    this._musicRequestSeq++;
+    this._musicModalOpen = true;
+    this._setMusicCustomStatus('');
+    this.el.musicModal.hidden = false;
+    this._updateMusicTrackUI();
+    this._syncInteractiveState();
+    setTimeout(() => {
+      try {
+        const focusEl = (this._currentTrackId === 'custom' && this.el.btnMusicCustom)
+          ? this.el.btnMusicCustom
+          : (this._trackButtons && this._trackButtons.get(this._currentTrackId)) || this.el.btnMusicCustom || this.el.musicClose;
+        if (focusEl) focusEl.focus({ preventScroll: true });
+      } catch (_) {}
+    }, 30);
+  }
+
+  _closeMusicModal(focusBack = true) {
+    if (!this.el.musicModal || !this._musicModalOpen) return;
+    this._musicModalOpen = false;
+    this._musicRequestSeq++;
+    this.el.musicModal.hidden = true;
+    this._syncInteractiveState();
+    if (focusBack && this.el.btnMusic && !document.body.classList.contains('pure-mode')) {
+      try { this.el.btnMusic.focus({ preventScroll: true }); } catch (_) {}
+    }
+  }
+
+  async _selectTrackById(id) {
+    if (this._musicBusy) return;
+    const track = this._tracks.find((t) => t.id === id);
+    if (!track) return;
+    if (this._currentTrackId === id && !this._customTrackUrl) {
+      this._closeMusicModal();
+      return;
+    }
+    await this._applyTrack(track);
+  }
+
+  _applyPhotoCutTiming() {
+    if (!this.montage) return null;
+    const count = this.montage.imgNodes.length || this.montage.urls.length || 14;
+    const isCustom = this._currentTrackId === 'custom';
+    const plan = buildPhotoCutPlan(
+      count,
+      isCustom ? this._customAnalysis : null,
+      MONTAGE_CUTS,
+      MONTAGE_END
+    );
+    // Custom track with no usable beat analysis: label the fallback explicitly.
+    if (isCustom && !this._customAnalysis) plan.fallback = true;
+    this._photoPlan = plan;
+    this._customPlan = isCustom ? plan : null;
+    if (plan && Array.isArray(plan.cuts) && plan.cuts.length) {
+      this.montage.setCutTiming(plan.cuts, plan.start, plan.end);
+    }
+    return plan;
+  }
+
+  async _applyTrack(track, opts = {}) {
+    if (!track) return null;
+    const custom = !!opts.custom;
+    const analysis = opts.analysis || null;
+    const duration = opts.duration || 0;
+    this._musicBusy = true;
+    this._updateMusicTrackUI();
+    let loop = true;
+    let loopEnd = null;
+    if (custom && duration > 30.06) {
+      // Full songs are looped at the show's 30.025s boundary; near-30s clips use
+      // the native loop (within a few ms of the visual loop).
+      loop = false;
+      loopEnd = 30.025;
+    }
+    let ok = false;
+    try {
+      ok = await this.music.setSource(track.src, { loop, loopEnd });
+    } catch (_) {
+      ok = false;
+    }
+    if (!ok) {
+      this._musicBusy = false;
+      this._updateMusicTrackUI();
+      this._setMusicCustomStatus('音乐加载失败，请检查音频文件或换一首', 'error');
+      this._showStatus('音乐加载失败 · 请重试或换一首', 'warn');
+      return null;
+    }
+    const prevUrl = this._customTrackUrl;
+    if (custom) {
+      this._customTrackUrl = track.src;
+      this._customTrackName = opts.name || track.name || '自定义音乐';
+      this._customAnalysis = analysis;
+      this._customPlan = null;
+      this._currentTrack = track;
+      this._currentTrackId = 'custom';
+    } else {
+      this._customTrackUrl = null;
+      this._customTrackName = '';
+      this._customAnalysis = null;
+      this._customPlan = null;
+      this._currentTrack = track;
+      this._currentTrackId = track.id;
+      try {
+        window.localStorage.setItem(
+          (CONFIG.music && CONFIG.music.storageKey) || 'flight-to-2027:track',
+          track.id
+        );
+      } catch (_) {}
+    }
+    if (prevUrl && prevUrl !== track.src) {
+      try { URL.revokeObjectURL(prevUrl); } catch (_) {}
+    }
+    this.director.jumpTo(0);
+    this.montage.reset();
+    this._applyPhotoCutTiming();
+    try { this.music.seek(0); } catch (_) {}
+    this._musicBusy = false;
+    this._updateMusicTrackUI();
+    this._syncMuteUI();
+    this._closeMusicModal(false);
+    await this._tryStartMusic(true);
+    const photoCount = this.montage.urls.length || 14;
+    const msg = custom
+      ? (this._customPlan && !this._customPlan.fallback
+          ? `已换歌：${this._customTrackName} · 检测 ${this._customPlan.bpm} BPM · ${photoCount} 张照片切点已对齐`
+          : `已换歌：${this._customTrackName} · 节拍检测置信度低，${photoCount} 张照片按内置节拍排列`)
+      : `已换歌：${track.name}${track.bpm ? ` · ${track.bpm} BPM` : ''}${photoCount !== 14 ? ` · ${photoCount} 张照片按节拍重排` : ''}`;
+    this._showStatus(msg);
+    return { track, custom, plan: this._customPlan };
+  }
+
+  async _handleCustomMusicFile(file) {
+    if (!file || this._musicBusy) return;
+    const cfg = (CONFIG.music && CONFIG.music.custom) || {};
+    const maxMB = cfg.maxFileMB || 25;
+    const minDur = cfg.minDuration || 30;
+    if (file.size > maxMB * 1024 * 1024) {
+      this._setMusicCustomStatus(`文件过大（${(file.size / 1048576).toFixed(1)} MB），上限 ${maxMB} MB`, 'error');
+      return;
+    }
+    this._musicBusy = true;
+    this._musicRequestSeq++;
+    const reqId = this._musicRequestSeq;
+    this._updateMusicTrackUI();
+    this._setMusicCustomStatus('正在读取并分析节拍…', 'busy');
+    let ctx = null;
+    let url = null;
+    try {
+      const ab = await file.arrayBuffer();
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) throw new Error('浏览器不支持 Web Audio');
+      ctx = new AC();
+      const audioBuffer = await new Promise((resolve, reject) => {
+        let done = false;
+        const ok = (b) => { if (!done) { done = true; resolve(b); } };
+        const bad = (e) => { if (!done) { done = true; reject(e || new Error('解码失败')); } };
+        try {
+          const p = ctx.decodeAudioData(ab, ok, bad);
+          if (p && p.then) p.then(ok, bad);
+        } catch (e) {
+          bad(e);
+        }
+      });
+      if (!audioBuffer || !(audioBuffer.duration > 1)) throw new Error('无法解码音频');
+      if (audioBuffer.duration < minDur) {
+        throw new Error(`音频太短（${audioBuffer.duration.toFixed(1)} 秒），至少需要 ${minDur} 秒`);
+      }
+      let analysis = null;
+      try { analysis = analyzeBeatGrid(audioBuffer); } catch (_) {}
+      if (!this._musicModalOpen || reqId !== this._musicRequestSeq) {
+        this._musicBusy = false;
+        this._updateMusicTrackUI();
+        return;
+      }
+      url = URL.createObjectURL(file);
+      const name = (file.name || '自定义音乐').replace(/\.[^.]+$/, '') || '自定义音乐';
+      const track = {
+        id: 'custom',
+        name,
+        src: url,
+        custom: true,
+        duration: audioBuffer.duration,
+        bpm: analysis ? analysis.canonicalBpm : null,
+      };
+      const res = await this._applyTrack(track, {
+        analysis,
+        duration: audioBuffer.duration,
+        name,
+        custom: true,
+      });
+      if (!res) {
+        if (url && this._customTrackUrl !== url) {
+          try { URL.revokeObjectURL(url); } catch (_) {}
+        }
+        url = null;
+        this._setMusicCustomStatus('音乐加载失败，请重试或换一个文件', 'error');
+      }
+    } catch (e) {
+      this._musicBusy = false;
+      this._updateMusicTrackUI();
+      if (url && this._customTrackUrl !== url) {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+      }
+      this._setMusicCustomStatus('无法使用该音频：' + (e && e.message ? e.message : '格式不支持'), 'error');
+    } finally {
+      if (ctx) {
+        try { ctx.close(); } catch (_) {}
+      }
+    }
+  }
+
   async _tryStartMusic(fromUserGesture = false) {
     if (this.music.isPlaying && !this.music.audioEl.paused) {
       this.el.musicPrompt.classList.add('hidden');
@@ -541,7 +902,16 @@ class FPVFireworksApp {
 
   _onMusicError(err) {
     // Autoplay rejection is normal (browser requires a click); it is not a load failure.
-    if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
+    if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+      // If a track switch happened while music was already started, the old prompt was hidden.
+      // Bring it back so the user can start the newly selected track with one click.
+      if (this.el && this.el.musicPrompt) {
+        this.el.musicPrompt.textContent = '点击开启音乐';
+        this.el.musicPrompt.classList.remove('hidden');
+      }
+      if (this.el) this._syncMuteUI();
+      return;
+    }
     this.music.loadError = true;
     if (!this.el) return;
     this.el.musicPrompt.textContent = '音乐加载失败 · 点击重试';
@@ -611,6 +981,7 @@ class FPVFireworksApp {
   _openBlessingModal() {
     if (!this.el.blessingModal || this._blessingModalOpen) return;
     if (this._recording) return;
+    if (this._musicModalOpen) return;
     this._clearHeldKeys?.();
     this._blessingModalOpen = true;
     this.el.blessingInput.value = this._blessingText;
@@ -668,6 +1039,7 @@ class FPVFireworksApp {
       return;
     }
     if (this._blessingModalOpen) this._closeBlessingModal(false);
+    if (this._musicModalOpen) this._closeMusicModal(false);
     this._clearHeldKeys?.();
     this._recording = true;
     document.body.classList.add('recording-mode');
@@ -759,7 +1131,7 @@ class FPVFireworksApp {
   }
 
   _syncInteractiveState() {
-    const modal = this._blessingModalOpen;
+    const modal = this._blessingModalOpen || this._musicModalOpen;
     const pure = document.body.classList.contains('pure-mode');
     const hud = document.getElementById('hud');
     const author = document.getElementById('author-credit');
@@ -864,6 +1236,13 @@ class FPVFireworksApp {
 
   _onKeyDown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (this._musicModalOpen) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        this._closeMusicModal();
+      }
+      return;
+    }
     if (this._blessingModalOpen) {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -937,6 +1316,10 @@ class FPVFireworksApp {
       case 'L':
         this._toggleMeteor();
         break;
+      case 'n':
+      case 'N':
+        this._openMusicModal();
+        break;
       case 'Escape':
         if (document.body.classList.contains('pure-mode')) this._setPureMode(false);
         break;
@@ -980,6 +1363,8 @@ class FPVFireworksApp {
         paused: this.music.audioEl.paused,
         muted: this.music.muted,
         loopTime: this.director.loopTime,
+        track: this._currentTrackId,
+        loopEnd: this.music.loopEnd,
       }),
       blessing: () => this._blessingText,
       meteorStats: () => (this.meteors ? this.meteors.stats() : null),
@@ -990,6 +1375,25 @@ class FPVFireworksApp {
         return this.meteors.meteors.length;
       },
       toggleMeteor: () => this._toggleMeteor(),
+      musicInfo: () => ({
+        track: this._currentTrackId,
+        trackName: this._currentTrack ? this._currentTrack.name : '',
+        custom: !!this._customTrackUrl,
+        customName: this._customTrackName,
+        customPlan: this._customPlan,
+        photoCount: this.montage.urls.length,
+        photoPlan: this._photoPlan,
+        montageStart: this.montage._montageStart,
+        montageEnd: this.montage._montageEnd,
+        cuts: this.montage._cuts.map((c) => c.t),
+        modalOpen: this._musicModalOpen,
+        busy: this._musicBusy,
+        audioSrc: this.music.audioEl.currentSrc || this.music.audioEl.src,
+        audioDuration: this.music.audioEl.duration,
+        loopEnd: this.music.loopEnd,
+      }),
+      openMusic: () => this._openMusicModal(),
+      selectTrack: (id) => this._selectTrackById(id),
     };
   }
 

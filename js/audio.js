@@ -34,6 +34,9 @@ export class MusicBeatEngine {
 
     this.isPlaying = false;
     this.muted = false;
+    // Custom tracks longer than the 30.025s show are looped manually inside update()/getCurrentTime().
+    this.loopEnd = null;
+    this._srcToken = 0;
     this.bassEnergy = 0;
     this.trebleEnergy = 0;
     this.beatPulse = 0;
@@ -92,6 +95,42 @@ export class MusicBeatEngine {
     }
   }
 
+  // Switch the underlying <audio> source while keeping the existing WebAudio graph
+  // (media element source -> analyser -> music gain). Resolves once metadata is ready.
+  async setSource(src, { loop = true, loopEnd = null } = {}) {
+    const token = ++this._srcToken;
+    try { this.audioEl.pause(); } catch (_) {}
+    this.isPlaying = false;
+    this.loadError = false;
+    this.audioEl.loop = !!loop;
+    this.loopEnd = Number.isFinite(loopEnd) && loopEnd > 1 ? loopEnd : null;
+    if (this.audioEl.preload === 'metadata') this.audioEl.preload = 'auto';
+    this.audioEl.src = src;
+    try { this.audioEl.load(); } catch (_) {}
+    await new Promise((resolve) => {
+      let settled = false;
+      let timer = 0;
+      const cleanup = () => {
+        this.audioEl.removeEventListener('loadedmetadata', finish);
+        this.audioEl.removeEventListener('error', finish);
+        clearTimeout(timer);
+      };
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      timer = setTimeout(finish, 9000);
+      this.audioEl.addEventListener('loadedmetadata', finish);
+      this.audioEl.addEventListener('error', finish);
+      if (this.audioEl.readyState >= 1 && this.audioEl.duration > 0) finish();
+    });
+    if (token !== this._srcToken) return false;
+    try { this.audioEl.currentTime = 0; } catch (_) {}
+    return !this.audioEl.error;
+  }
+
   setMuted(m) {
     this.muted = m;
     this.audioEl.muted = m;
@@ -105,14 +144,21 @@ export class MusicBeatEngine {
 
   getCurrentTime() {
     if (this.isPlaying && !this.audioEl.paused && Number.isFinite(this.audioEl.currentTime)) {
-      return this.audioEl.currentTime;
+      let ct = this.audioEl.currentTime;
+      if (this.loopEnd && ct >= this.loopEnd) {
+        const wrapped = ct % this.loopEnd;
+        try { this.audioEl.currentTime = wrapped; } catch (_) {}
+        return wrapped;
+      }
+      return ct;
     }
     return null;
   }
 
   seek(tSec) {
-    if (Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 1) {
-      this.audioEl.currentTime = ((tSec % this.audioEl.duration) + this.audioEl.duration) % this.audioEl.duration;
+    const d = this.loopEnd || (Number.isFinite(this.audioEl.duration) && this.audioEl.duration > 1 ? this.audioEl.duration : null);
+    if (d) {
+      this.audioEl.currentTime = ((tSec % d) + d) % d;
     }
   }
 
@@ -220,6 +266,17 @@ export class MusicBeatEngine {
 
   update(dt) {
     this.beatPulse = Math.max(0, this.beatPulse - dt * 3.8);
+
+    if (
+      this.loopEnd &&
+      this.isPlaying &&
+      !this.audioEl.paused &&
+      Number.isFinite(this.audioEl.currentTime) &&
+      this.audioEl.currentTime >= this.loopEnd
+    ) {
+      const wrapped = this.audioEl.currentTime % this.loopEnd;
+      try { this.audioEl.currentTime = wrapped; } catch (_) {}
+    }
 
     if (!this.analyser || !this.freqData || !this.isPlaying || this.audioEl.paused) {
       this.bassEnergy *= 0.92;

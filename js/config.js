@@ -8,8 +8,9 @@
 // 集中配置（改这里即可）
 // ---------------------------------------------------------------------------
 export const CONFIG = {
-  // 照片快闪最多使用多少张（与 photoMontage.js 的 14 个切点一一对应）
-  maxPhotos: 14,
+  // 照片快闪最多 100 张：按上传数量自动排布 1..100 个切点（落在节拍/细分节拍上）；
+  // 默认使用 14 张占位图。
+  maxPhotos: 100,
 
   // 默认图片加载/解码失败时的占位图
   fallbackPhoto: './assets/photos/placeholder_01.svg',
@@ -39,6 +40,54 @@ export const CONFIG = {
     burstCountMin: 6,
     burstCountMax: 10,
     storageKey: 'flight-to-2027:meteors',
+  },
+
+  // 换音乐：默认原版 BGM；3 首原创合成备选均为 125.85 BPM / 30.025s，与照片切点和
+  // 2027 终场完整卡点。自定义上传仅当前会话有效（刷新后回到上次选中的内置曲目）。
+  music: {
+    storageKey: 'flight-to-2027:track',
+    custom: {
+      maxFileMB: 25,
+      minDuration: 30.0,
+    },
+    tracks: [
+      {
+        id: 'original',
+        name: '原版 · 跨年烟火',
+        desc: '上游原曲（带人声）· 默认',
+        src: './assets/bgm.mp3',
+        bpm: 125.85,
+        duration: 30.025,
+        tag: '默认',
+      },
+      {
+        id: 'countdown',
+        name: '星夜倒计时',
+        desc: '合成器流行 · 四拍律动 · 时钟滴答',
+        src: './assets/music/countdown.m4a',
+        bpm: 125.85,
+        duration: 30.03,
+        tag: '原创合成',
+      },
+      {
+        id: 'bells',
+        name: '雪夜钟声',
+        desc: '音乐盒 · 雪橇铃 · 冬日暖垫',
+        src: './assets/music/snow-bells.m4a',
+        bpm: 125.85,
+        duration: 30.03,
+        tag: '原创合成',
+      },
+      {
+        id: 'ember',
+        name: '金色余烬',
+        desc: '电影鼓组 · 低铜管 · 终场大合奏',
+        src: './assets/music/golden-ember.m4a',
+        bpm: 125.85,
+        duration: 30.03,
+        tag: '原创合成',
+      },
+    ],
   },
 };
 

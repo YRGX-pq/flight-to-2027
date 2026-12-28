@@ -4,13 +4,13 @@
 // Repo: https://github.com/cccwinp/flight-to-2027
 // Non-commercial use only. Keep author attribution & LICENSE notice intact.
 
-// ZERO-LATENCY, METRONOME-ACCURATE BEAT-GRID PHOTO FLASH MONTAGE (`15.71s -> 24.29s`)
+// ZERO-LATENCY, METRONOME-ACCURATE BEAT-GRID PHOTO FLASH MONTAGE (`15.71s -> 24.29s`, 1..100 photos)
 // Locked directly to the exact 125.85 BPM (`0.4766s`/beat) waveform grid & original reference video cuts!
 // Pre-mounts & pre-decodes all <img> layers in DOM so switching photos has 0.0ms decode latency!
 
 import { CONFIG, DEFAULT_PHOTO_URLS } from './config.js';
 
-const MAX_PHOTOS = Math.min(CONFIG.maxPhotos, 14);
+const MAX_PHOTOS = Math.min(CONFIG.maxPhotos || 100, 100);
 const FALLBACK_PHOTO = CONFIG.fallbackPhoto;
 
 // Exact 125.85 BPM beat grid (`t(N) = 0.460 + N * 0.4766s`, verified against bgm.mp3 PCM & REF_CUTs!):
@@ -18,7 +18,7 @@ const FALLBACK_PHOTO = CONFIG.fallbackPhoto;
 // - Phase 2 (Beats 40..43, 1-beat drive = 0.477s): 19.52, 20.00, 20.48 (snare peak), 20.95
 // - Phase 3 (Beats 44..49, 1-beat kick rush): 21.43, 21.90 (kick), 22.38 (REF 22.40), 22.86, 23.33 (REF 23.37), 23.81
 // - Clean beat-locked exit right on Beat #50 (`24.29s`) -> reveals 4 RISING BEAMS -> Beat #52 (`25.24s`) GIANT 2027!
-const MONTAGE_CUTS = [
+export const MONTAGE_CUTS = [
   { t: 15.71, motion: 'punchIn', tilt: 'punch', flash: true },   // Beat #32 (Bar downbeat & REF_CUT 15.77s!)
   { t: 16.66, motion: 'snapIn', tilt: 'l', flash: true },        // Beat #34 (2-beat groove)
   { t: 17.62, motion: 'slideL', tilt: 'r', flash: false },       // Beat #36 (2-beat groove)
@@ -249,7 +249,7 @@ async function compressUploadedPhoto(file, maxSide = 1280, quality = 0.85) {
   }
 }
 
-// Bounded concurrency so selecting 14 large phone originals doesn't spike RAM / freeze the main thread.
+// Bounded concurrency so selecting large phone originals (up to 100) doesn't spike RAM / freeze the main thread.
 async function mapLimit(items, limit, mapper) {
   const results = new Array(items.length);
   let next = 0;
@@ -298,8 +298,13 @@ export class CinemaPhotoMontage {
     this._buildGen = 0;
     this._loadTimer = 0;
     this._deferredLoad = null;
-    // Defer the 14 photos + 14 background copies until after the first WebGL frame; the montage
-    // only starts at ~15.71s, so they still have plenty of time to decode.
+    // Runtime cut timing: normally the original 125.85 BPM grid; custom music or a
+    // non-14 photo count may supply a beat-aligned plan for the selected cards.
+    this._cuts = MONTAGE_CUTS;
+    this._montageStart = MONTAGE_START;
+    this._montageEnd = MONTAGE_END;
+    // Defer photo loading until after the first WebGL frame; the montage only starts at
+    // ~15.71s. Large sets (>36) skip per-photo blurred backgrounds to save memory.
     this._buildImageStack(true);
     this._initEmbers();
     window.addEventListener('resize', () => {
@@ -644,6 +649,11 @@ export class CinemaPhotoMontage {
     this.focalInfo = [];
     this.bgNodes = [];
     const pending = [];
+    // Large uploads (up to 100 photos) flash very fast; skip per-photo face detection,
+    // blurred background copies and eager decode to keep mobile memory/time in check.
+    const manyPhotos = this.urls.length > 36;
+    const skipBg = manyPhotos;
+    const skipEagerDecode = this.urls.length > 40;
     const applyFallback = (img) => {
       if (img.dataset.fallback === '1') return;
       img.dataset.fallback = '1';
@@ -656,6 +666,19 @@ export class CinemaPhotoMontage {
       im.decoding = 'async';
 
       const runFocus = () => {
+        if (manyPhotos) {
+          const pt = {
+            fx: 0.5,
+            fy: im.naturalWidth && im.naturalHeight && im.naturalWidth / im.naturalHeight < 0.92 ? 0.44 : 0.38,
+            method: 'default',
+            aspect: Math.round(((im.naturalWidth || 4) / (im.naturalHeight || 3)) * 100) / 100,
+          };
+          if (gen !== this._buildGen) return;
+          this.focalInfo[i] = pt;
+          this._updateDominantOrientation();
+          this._applyPosition(im, pt);
+          return;
+        }
         detectSmartFocalPoint(im).then((pt) => {
           if (gen !== this._buildGen) return;
           this.focalInfo[i] = pt;
@@ -676,7 +699,7 @@ export class CinemaPhotoMontage {
       this.stackEl.appendChild(im);
 
       let bg = null;
-      if (this.bgStackEl) {
+      if (this.bgStackEl && !skipBg) {
         bg = document.createElement('img');
         bg.className = 'montage-bg-img';
         bg.alt = '';
@@ -699,7 +722,7 @@ export class CinemaPhotoMontage {
       for (const { im, bg, url } of pending) {
         if (!im.getAttribute('src')) im.src = url;
         if (bg && !bg.getAttribute('src')) bg.src = url;
-        if (im.decode) im.decode().catch(() => {});
+        if (!skipEagerDecode && im.decode) im.decode().catch(() => {});
       }
     };
     clearTimeout(this._loadTimer);
@@ -723,8 +746,12 @@ export class CinemaPhotoMontage {
     const raw = Array.from(files || []);
     if (raw.length === 0) return { accepted: 0, failed: 0, skipped: 0, total: 0 };
     const list = raw.slice(0, MAX_PHOTOS);
-    // Concurrency 3: keeps peak memory sane on phones while still replacing 14 photos quickly.
-    const results = await mapLimit(list, 3, (f) => compressUploadedPhoto(f));
+    // Concurrency 3 + progressively smaller targets for large sets keeps phones usable.
+    const veryMany = raw.length > 72;
+    const many = raw.length > 36;
+    const maxSide = veryMany ? 800 : many ? 1024 : 1280;
+    const quality = veryMany ? 0.76 : many ? 0.80 : 0.85;
+    const results = await mapLimit(list, 3, (f) => compressUploadedPhoto(f, maxSide, quality));
     const valid = results.filter((r) => r && r.ok && r.url).map((r) => r.url);
     const failed = results.filter((r) => !r || !r.ok).length;
     const skipped = Math.max(0, raw.length - list.length);
@@ -751,6 +778,28 @@ export class CinemaPhotoMontage {
     if (this.bridgeEl) this.bridgeEl.classList.remove('firing');
     if (this.fillEl) this.fillEl.classList.remove('is-on');
     this._setActive(false, true);
+  }
+
+  // Music/photo changes: cuts can be 1..100 cards; motions come from the original
+  // 14-card pattern (cycled when the upload has more photos). Times are in loop seconds.
+  setCutTiming(cuts, start, end) {
+    if (!Array.isArray(cuts) || cuts.length < 1) return false;
+    this._cuts = cuts.map((c, i) => ({ ...MONTAGE_CUTS[i % MONTAGE_CUTS.length], ...c }));
+    this._montageStart = Number.isFinite(start) ? start : this._cuts[0].t;
+    this._montageEnd = Number.isFinite(end) ? end : MONTAGE_END;
+    this.activeCutIdx = -1;
+    this._lastShownIdx = -1;
+    this._bridgeFired = false;
+    return true;
+  }
+
+  resetCutTiming() {
+    this._cuts = MONTAGE_CUTS;
+    this._montageStart = MONTAGE_START;
+    this._montageEnd = MONTAGE_END;
+    this.activeCutIdx = -1;
+    this._lastShownIdx = -1;
+    this._bridgeFired = false;
   }
 
   _setActive(on, immediate = false) {
@@ -817,7 +866,7 @@ export class CinemaPhotoMontage {
     }
 
     if (this.counterEl) {
-      this.counterEl.textContent = `${String(cutIdx + 1).padStart(2, '0')} / ${String(MONTAGE_CUTS.length).padStart(2, '0')}`;
+      this.counterEl.textContent = `${String(cutIdx + 1).padStart(2, '0')} / ${String(this._cuts.length).padStart(2, '0')}`;
     }
 
     if (cut.flash && !this.reduceMotion) {
@@ -830,18 +879,18 @@ export class CinemaPhotoMontage {
 
   update(loopTime, isFreeMode = false) {
     const t = loopTime + VISUAL_LEAD_SEC;
-    if (isFreeMode || t < MONTAGE_START) {
+    if (isFreeMode || t < this._montageStart) {
       this._bridgeFired = false;
       if (this.bridgeEl) this.bridgeEl.classList.remove('firing');
       this._setActive(false, true);
       // Free mode: reset cut index too, so switching back mid-montage re-triggers the current photo
       // (previously the frame stayed blank until the next cut, up to ~0.83s).
-      if (t < MONTAGE_START || isFreeMode) this.activeCutIdx = -1;
+      if (t < this._montageStart || isFreeMode) this.activeCutIdx = -1;
       return;
     }
 
-    // Trigger warm golden optical flare bridge right before MONTAGE_END so Photo #14 melts smoothly into 2027!
-    if (loopTime >= MONTAGE_END - 0.14 && loopTime < MONTAGE_END + 0.35 && !this._bridgeFired) {
+    // Trigger warm golden optical flare bridge right before MONTAGE_END so the last photo melts smoothly into 2027!
+    if (loopTime >= this._montageEnd - 0.14 && loopTime < this._montageEnd + 0.35 && !this._bridgeFired) {
       this._bridgeFired = true;
       if (this.bridgeEl) {
         this.bridgeEl.classList.remove('firing');
@@ -850,7 +899,7 @@ export class CinemaPhotoMontage {
       }
     }
 
-    if (loopTime >= MONTAGE_END) {
+    if (loopTime >= this._montageEnd) {
       this._setActive(false, false);
       return;
     }
@@ -858,8 +907,8 @@ export class CinemaPhotoMontage {
     this._setActive(true);
 
     let found = 0;
-    for (let i = MONTAGE_CUTS.length - 1; i >= 0; i--) {
-      if (t >= MONTAGE_CUTS[i].t) {
+    for (let i = this._cuts.length - 1; i >= 0; i--) {
+      if (t >= this._cuts[i].t) {
         found = i;
         break;
       }
@@ -867,7 +916,7 @@ export class CinemaPhotoMontage {
 
     if (found !== this.activeCutIdx) {
       this.activeCutIdx = found;
-      this._triggerCut(MONTAGE_CUTS[found], found);
+      this._triggerCut(this._cuts[found], found);
     }
   }
 }
