@@ -27,6 +27,19 @@ export const CONFIG = {
   recording: {
     countdown: 3,
   },
+
+  // 流星雨（2D canvas 叠加层；飞行/巡航/自由飞/终场/录屏时显示，照片快闪段自动隐藏）
+  // 可按 L 或点左上角「流星」开关；偏好保存在当前浏览器。
+  meteors: {
+    enabled: true,
+    ratePerSecond: 2.4,
+    maxCount: 42,
+    burstEveryMin: 6,
+    burstEveryMax: 11,
+    burstCountMin: 6,
+    burstCountMax: 10,
+    storageKey: 'flight-to-2027:meteors',
+  },
 };
 
 // 默认使用 14 张极简数字占位图（不包含任何私人照片）。

@@ -54,6 +54,7 @@
 ### 本 Fork 新增/修复
 
 - **祝福语卡片**：左上角「祝福」或按 `B`，最多 80 字，保存在当前浏览器（`localStorage`，不上传）；终场约 `25.7s–29.9s` 以暖金卡片显示在 `2027` 下方，留空则不显示，可「恢复默认」。
+- **流星雨**：默认开启，**巡航、自由飞、终场与录屏/纯净模式下都会显示**（照片快闪段自动隐藏，避免盖住照片卡片）；按 `L` 或点左上角「流星」可开关，偏好保存在当前浏览器。带随机小爆发与大流星；`prefers-reduced-motion` 下自动降低密度、取消爆发。配置在 `js/config.js → CONFIG.meteors`。
 - **录屏模式**：左上角「录屏」或按 `R`，请求全屏 → 3 秒倒计时 → 自动从片头播放并进入纯净模式（隐藏 HUD/底栏/署名，祝福语保留）。倒计时中 `Esc`/`R`/「取消」退出；录制中按 `H` 或 `Esc` 退出纯净模式。页面不内置视频编码，请配合系统录屏/OBS 使用。
 - **照片与 14 个切点 1:1**：新增 `placeholder_13/14.svg`，默认即 14 张占位图；「换照片」最多 14 张（超出忽略并提示）；HEIC/损坏文件会提示无法解码并跳过；可重复选择同一批文件；图片加载失败回退占位图。
 - **移动端照片**：卡片改为 4:3；`photo_02` 等宽图/竖图用 `contain` 保护横幅与人像，空带由同图模糊填充；底栏在“开启音乐”长文案下不换行、不与署名重叠。
@@ -124,6 +125,7 @@
 | `H` | 隐藏控制界面与左下角署名（纯净录屏模式） |
 | `P` | 沉浸模式下单独开 / 关右下角手势小框（开启手势时可用） |
 | `B` | 打开 / 关闭祝福语编辑框 |
+| `L` | 开启 / 关闭流星雨 |
 | `R` | 进入录屏模式（倒计时中再按取消） |
 | `Space` | 按住慢动作 |
 | `Shift` | 自由飞模式下加速 |
@@ -143,6 +145,7 @@
 - **照片**：替换 `assets/photos/` 里的图片，并在 `js/config.js` 的 `DEFAULT_PHOTO_URLS` 中填入对应路径；`CONFIG.maxPhotos` 控制上限（默认 14，与 14 个切点对齐）。
 - **音乐**：替换 `assets/bgm.mp3`（建议保留 `125.85 BPM` 节奏或同步调整 `js/photoMontage.js` 的切点表和 `js/fpvFlight.js` 的 `BEAT_CUES`；循环长度在 `fpvFlight.js` 的 `LOOP_DURATION`）。
 - **祝福语/录屏**：`CONFIG.blessing.defaultText / showFrom / showUntil / maxLength`、`CONFIG.recording.countdown` 均在 `js/config.js`。
+- **流星雨**：`CONFIG.meteors.enabled / ratePerSecond / burstEveryMin / burstEveryMax / burstCountMin / burstCountMax`（`ratePerSecond: 0` 或 `enabled: false` 可关闭；`L` 键是运行时开关）。
 
 ---
 
@@ -231,8 +234,9 @@ python -m http.server 8777
 ├── LICENSE             # CC BY-NC-SA 4.0 协议摘要与中文说明（全文链接见文件内）
 ├── serve.ps1           # Windows 本地零依赖静态服务脚本
 ├── css/style.css       # 极简界面、暗调胶片卡片、全局暗角与暖金过渡桥接
-├── js/                 # 13 个原生 ES Module 运行模块
+├── js/                 # 14 个原生 ES Module 运行模块
 │   ├── config.js       # 照片上限、祝福语、录屏倒计时等集中配置
+│   ├── meteorShower.js # 2D Canvas 流星雨叠加层（发光拖尾、随机爆发、降低动态偏好）
 │   ├── main.js         # 渲染管线、Bloom、音频同步、自动 3 档帧率调控
 │   ├── fpvFlight.js    # 30 秒多角度运镜轨迹与烟花卡点表
 │   ├── pyroEngine.js   # 烟花拖尾、火花、体积烟雾、2027 与金色四尺玉

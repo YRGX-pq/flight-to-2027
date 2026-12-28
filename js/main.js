@@ -17,6 +17,7 @@ import { CinemaPhotoMontage } from './photoMontage.js';
 import { MusicBeatEngine } from './audio.js';
 import { HandGestureController } from './gestures.js';
 import { CONFIG } from './config.js';
+import { MeteorShower } from './meteorShower.js';
 
 function isInteractiveTarget(target) {
   return !!(target && target.closest && target.closest('button, a, input, textarea, select, [contenteditable], [role="button"]'));
@@ -101,6 +102,7 @@ class FPVFireworksApp {
     this._recordTimer = 0;
     this._recordLeft = 0;
     this._blessingText = '';
+    this._meteorOn = true;
     this._musicErrorShown = false;
     this._dragging = false;
     this._dragMoved = 0;
@@ -114,6 +116,7 @@ class FPVFireworksApp {
         document.body.classList.toggle('reduce-motion', e.matches);
         if (this.director) this.director.reduceMotion = e.matches;
         if (this.montage) this.montage.reduceMotion = e.matches;
+        if (this.meteors) this.meteors.setReduceMotion(e.matches);
       });
     }
 
@@ -280,6 +283,12 @@ class FPVFireworksApp {
 
     this.montage = new CinemaPhotoMontage();
     this.montage.reduceMotion = this._reduceMotion;
+    this.meteors = new MeteorShower(
+      document.getElementById('meteor-shower'),
+      CONFIG.meteors,
+      this._reduceMotion,
+      this.isMobile
+    );
 
     this.director = new FPVDroneDirector(this.camera, this.pyro, (strength) => {
       if (this._reduceMotion) return;
@@ -332,6 +341,7 @@ class FPVFireworksApp {
       btnPipPure: document.getElementById('btn-pip-pure'),
       btnRestore: document.getElementById('hud-restore'),
       btnBlessing: document.getElementById('btn-blessing'),
+      btnMeteor: document.getElementById('btn-meteor'),
       btnRecord: document.getElementById('btn-record'),
       blessingDisplay: document.getElementById('blessing-display'),
       blessingModal: document.getElementById('blessing-modal'),
@@ -427,6 +437,9 @@ class FPVFireworksApp {
     if (this.el.btnBlessing) {
       this.el.btnBlessing.addEventListener('click', () => this._openBlessingModal());
     }
+    if (this.el.btnMeteor) {
+      this.el.btnMeteor.addEventListener('click', () => this._toggleMeteor());
+    }
     if (this.el.btnRecord) {
       this.el.btnRecord.addEventListener('click', () => this._startRecordingMode());
     }
@@ -459,7 +472,40 @@ class FPVFireworksApp {
 
     this._loadBlessing();
     this._syncMuteUI();
+    this._setMeteorEnabled(this._loadMeteorPref(), false);
     this._setPureMode(false);
+  }
+
+  _loadMeteorPref() {
+    let on = CONFIG.meteors ? CONFIG.meteors.enabled !== false : true;
+    try {
+      const saved = window.localStorage.getItem(
+        (CONFIG.meteors && CONFIG.meteors.storageKey) || 'flight-to-2027:meteors'
+      );
+      if (saved === '0') on = false;
+      else if (saved === '1') on = CONFIG.meteors ? CONFIG.meteors.enabled !== false : true;
+    } catch (_) {}
+    return on;
+  }
+
+  _setMeteorEnabled(on, showToast = false) {
+    this._meteorOn = !!on;
+    if (this.meteors) this.meteors.setEnabled(this._meteorOn);
+    if (this.el && this.el.btnMeteor) {
+      this.el.btnMeteor.classList.toggle('active', this._meteorOn);
+      this.el.btnMeteor.setAttribute('aria-pressed', String(this._meteorOn));
+    }
+    try {
+      window.localStorage.setItem(
+        (CONFIG.meteors && CONFIG.meteors.storageKey) || 'flight-to-2027:meteors',
+        this._meteorOn ? '1' : '0'
+      );
+    } catch (_) {}
+    if (showToast) this._showStatus(this._meteorOn ? '流星雨已开启' : '流星雨已关闭');
+  }
+
+  _toggleMeteor() {
+    this._setMeteorEnabled(!this._meteorOn, true);
   }
 
   async _tryStartMusic(fromUserGesture = false) {
@@ -810,6 +856,7 @@ class FPVFireworksApp {
       this.bloomPass.setSize(w, h);
       this.pyro.onResize(this._curDpr);
       this.horizon.onResize(this._curDpr);
+      if (this.meteors) this.meteors.resize();
     });
   }
 
@@ -826,6 +873,9 @@ class FPVFireworksApp {
       if (e.key === 'Escape' || e.key === 'r' || e.key === 'R') {
         e.preventDefault();
         this._cancelRecordingMode();
+      } else if (e.key === 'l' || e.key === 'L') {
+        e.preventDefault();
+        this._toggleMeteor();
       }
       return;
     }
@@ -881,6 +931,10 @@ class FPVFireworksApp {
       case 'R':
         this._startRecordingMode();
         break;
+      case 'l':
+      case 'L':
+        this._toggleMeteor();
+        break;
       case 'Escape':
         if (document.body.classList.contains('pure-mode')) this._setPureMode(false);
         break;
@@ -926,6 +980,14 @@ class FPVFireworksApp {
         loopTime: this.director.loopTime,
       }),
       blessing: () => this._blessingText,
+      meteorStats: () => (this.meteors ? this.meteors.stats() : null),
+      spawnMeteor: (opts) => (this.meteors ? this.meteors.spawn(opts || {}) : null),
+      meteorBurst: (n = 8) => {
+        if (!this.meteors) return 0;
+        for (let i = 0; i < n; i++) this.meteors.spawn({ big: i % 4 === 0 });
+        return this.meteors.meteors.length;
+      },
+      toggleMeteor: () => this._toggleMeteor(),
     };
   }
 
@@ -1055,6 +1117,8 @@ class FPVFireworksApp {
     this.pyro.bokehBoost = isParticleSlowMo ? 1.0 : 0.0;
 
     this.montage.update(this.director.loopTime, isFree);
+    // Screen-space meteor shower: visible in cruise/free flight/finale/pure recording; hidden during photos.
+    if (this.meteors) this.meteors.update(Math.min(0.1, realDelta), this.montage.active);
     // MediaPipe inference is expensive; pause it during the photo montage so the beat cuts stay locked.
     this.gestures.setPaused(this.montage.active);
     this.pyro.update(this.elapsed, rawDt * this.particleScale, rocketDt);

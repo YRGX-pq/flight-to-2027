@@ -245,6 +245,27 @@ body.perf-tier-3 #gesture-guide {
   z-index: 4;
 }
 
+/* Screen-space meteor shower (2D canvas above the 3D stage, below the vignette/HUD).
+   Hidden only during the photo montage so the film card stays clean; still visible in
+   cruise / free flight / finale / pure recording mode. */
+#meteor-shower {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  z-index: 5;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+
+#meteor-shower.montage-hidden,
+#meteor-shower.meteor-off {
+  opacity: 0;
+}
+
 #montage-stack {
   position: absolute;
   inset: 0;
@@ -1203,7 +1224,8 @@ body.boot-failed #pure-controls,
 body.boot-failed #blessing-display,
 body.boot-failed #gesture-pip,
 body.boot-failed #photo-montage,
-body.boot-failed #montage-backdrop {
+body.boot-failed #montage-backdrop,
+body.boot-failed #meteor-shower {
   visibility: hidden !important;
 }
 
