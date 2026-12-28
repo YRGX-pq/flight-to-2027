@@ -670,6 +670,7 @@ class FPVFireworksApp {
     if (this._blessingModalOpen) this._closeBlessingModal(false);
     this._clearHeldKeys?.();
     this._recording = true;
+    document.body.classList.add('recording-mode');
     this._recordLeft = CONFIG.recording.countdown;
 
     this.el.recordOverlay.hidden = false;
@@ -749,6 +750,7 @@ class FPVFireworksApp {
 
   _setPureMode(on) {
     document.body.classList.toggle('pure-mode', !!on);
+    if (!on) document.body.classList.remove('recording-mode');
     this._syncInteractiveState();
   }
 

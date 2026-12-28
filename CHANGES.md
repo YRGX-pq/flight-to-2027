@@ -21,7 +21,7 @@
 - 音乐按钮语义：未播放「开启音乐」/播放中「音乐」/静音「已静音」，`aria-pressed` 同步。
 - 无障碍：`prefers-reduced-motion` 关闭全屏闪、切镜缩放/倾斜、beat 脉冲与震动；`:focus-visible`；`aria-pressed/live/busy`；`sr-only` 手势说明；`100dvh`；移动端按钮热区 ≥34px。
 - 首屏与分享：全景改为 2048px WebP（约 42KB，原 1.55MB JPEG）；照片与音乐改为首帧渲染后再加载；新增 `docs/og-cover.jpg`（1200×630）、`docs/apple-touch-icon.png`；补 `og:image/og:url/canonical/twitter:card`。
-- 署名：恢复页面左下角 `by 吮指原味小p`，并标注 Fork 更新者与 CC BY-NC-SA 4.0 链接（CC BY 要求署名与注明修改）。
+- 署名：恢复页面左下角 `by 吮指原味小p`，并标注 Fork 更新者与 CC BY-NC-SA 4.0 链接（CC BY 要求署名与注明修改）；正常观看时刻意调暗（约 30% 不透明度，悬停变亮），纯净/录屏模式下完全隐藏，不进入录屏画面。
 
 ## 三、验证结果
 
@@ -31,6 +31,7 @@
 - 手机 390×844：4:3 照片卡片正常、无布局重叠；底栏单行；祝福语终场显示正常；照片延后加载仍能在 15.71s 切点前就绪。
 - 功能探针：首点 2027（音乐未播放）后 `manual2027Timer≈4.7`、`finaleAnchor=true`；祝福语保存/显示/隐藏；录屏倒计时→纯模式→从头播放→退出/取消；换照片 2 有效+1 坏文件、15 选 14。
 - 流星雨：飞行/巡航画面可见（`meteorBurst` 调试截图）；按 `L` 可开关并持久化；照片段 `montage-hidden` 隐藏、终场恢复；录屏/纯净模式下仍可见。
+- 署名：正常模式颜色约 30% 不透明度；`recording-mode` / `pure-mode` 下 `opacity:0`、`visibility:hidden`；退出纯净/录屏后恢复暗色显示（悬停可临时变亮）。
 - 手势：软件渲染下 Worker 初始化超时后自动回退主线程 CPU 并成功就绪；真机应远快于此。
 - 注：软件渲染下手机终场 bloom 偏糊，真机性能与画质请以实际设备为准；Safari/微信内置浏览器未在本机实测。
 
